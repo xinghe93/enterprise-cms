@@ -5,7 +5,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
@@ -27,5 +30,12 @@ class ArticleWorkflowTransactionsTests {
     void transitionRequiresAnExistingTransaction() {
         assertThatThrownBy(() -> workflow.transition(1L, 0, ArticleAction.SUBMIT))
                 .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void articleWriteServiceUsesReadCommittedIsolation() {
+        Transactional transactional = ArticleWriteService.class.getAnnotation(Transactional.class);
+        assertThat(transactional).isNotNull();
+        assertThat(transactional.isolation()).isEqualTo(Isolation.READ_COMMITTED);
     }
 }

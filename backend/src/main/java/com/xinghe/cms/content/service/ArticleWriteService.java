@@ -5,10 +5,13 @@ import com.xinghe.cms.content.dto.ArticleDraft;
 import com.xinghe.cms.content.vo.ArticleDetailVO;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@Transactional
+// 使用 READ_COMMITTED：避免 selectAllForShare 在 REPEATABLE_READ 下给 cms_category 加 supremum 间隙锁
+// 阻塞并发新建分类，同时保证 writtenDetail 回读与 FOR SHARE 当前读看到一致的已提交元数据。
+@Transactional(isolation = Isolation.READ_COMMITTED)
 public class ArticleWriteService {
 
     private final ArticleAuditOperations operations;

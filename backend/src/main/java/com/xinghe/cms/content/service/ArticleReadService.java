@@ -10,11 +10,9 @@ import com.xinghe.cms.review.service.ArticleTagService;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@Transactional(readOnly = true)
 public class ArticleReadService {
 
     private final ArticleQueryService queries;
@@ -27,19 +25,23 @@ public class ArticleReadService {
         this.portalCache = portalCache;
     }
 
+    @Transactional(readOnly = true)
     public PageResult<ArticleSummaryVO> adminPage(ArticleQuery query) {
         return summarize(queries.adminPage(query));
     }
 
+    @Transactional(readOnly = true)
     public PageResult<ArticleSummaryVO> portalPage(ArticleQuery query) {
         return summarize(queries.portalPage(query));
     }
 
+    @Transactional(readOnly = true)
     public ArticleDetailVO adminDetail(long id) {
         return detail(queries.adminDetail(id));
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // 不在方法外层持有只读事务：避免 PortalContentCache 执行 Redis get/set 期间占用 MySQL 连接；
+    // 缓存未命中时由 PortalContentCache 内部用短 REPEATABLE_READ 只读快照原子回源。
     public ArticleDetailVO portalDetail(long id) {
         queries.requirePortalDetailPermission();
         return portalCache.article(id, () -> detail(queries.findPortalDetail(id)));

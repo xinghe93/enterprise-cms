@@ -127,6 +127,9 @@ public class AuditLogAspect {
             public void afterCompletion(int status) {
                 boolean committed = status == TransactionSynchronization.STATUS_COMMITTED;
                 if (!committed || thrown[0]) {
+                    // beforeCommit 可能已执行 insert 并由 MyBatis 回填自增 id；回滚或提交失败后
+                    // 补写 FAILURE 前清空 id，避免带旧主键重试引发主键冲突或破坏自增单调性。
+                    entry.setId(null);
                     // Spring 此时尚未归还 JDBC 连接，不能在回调里再借一条连接。
                     entry.setResult(FAILURE);
                     AuditJdbcTransactionManager.afterConnectionReleased(() -> safeWriteInNewTransaction(entry));

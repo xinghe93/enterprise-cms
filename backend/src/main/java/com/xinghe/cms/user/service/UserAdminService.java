@@ -76,6 +76,12 @@ public class UserAdminService {
      * status 省略为全部；keyword 按 username / realName 字面包含。
      */
     public UserPageVO listUsers(UserListQuery query) {
+        long offset;
+        try {
+            offset = Math.multiplyExact(query.current() - 1, query.size());
+        } catch (ArithmeticException exception) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "分页偏移量超出允许范围");
+        }
         String keywordPattern = likePattern(query.keyword());
         List<Long> departmentIds = query.departmentId() == null
                 ? null
@@ -85,14 +91,9 @@ public class UserAdminService {
             return emptyPage(query);
         }
         long total = mapper.countUsers(keywordPattern, departmentIds, query.status());
-        if (total == 0) {
-            return emptyPage(query);
-        }
-        long offset;
-        try {
-            offset = Math.multiplyExact(query.current() - 1, query.size());
-        } catch (ArithmeticException exception) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "分页偏移量超出允许范围");
+        // 越界页直接短路返回空列表并保留真实总数，避免对无数据页执行深分页 OFFSET 扫描。
+        if (total == 0 || offset >= total) {
+            return new UserPageVO(List.of(), total, query.current(), query.size());
         }
         List<UserProfileRow> rows = mapper.findUsersPage(
                 keywordPattern, departmentIds, query.status(), offset, query.size());
@@ -114,11 +115,13 @@ public class UserAdminService {
 
     /** 创建默认启用、无角色；部门引用不存在 404，目标或祖先停用 409，用户名重复 409。 */
     public UserVO createUser(UserCreateRequest request) {
-        return transactions.execute(transaction -> auditedActions.createUser(() -> doCreateUser(request)));
+        // PBKDF2 21 万次迭代为纯 CPU 耗时操作，移至数据库事务外计算避免白占连接池连接。
+        String passwordHash = passwordHasher.hash(request.password());
+        return transactions.execute(
+                transaction -> auditedActions.createUser(() -> doCreateUser(request, passwordHash)));
     }
 
-    private UserVO doCreateUser(UserCreateRequest request) {
-        String passwordHash = passwordHasher.hash(request.password());
+    private UserVO doCreateUser(UserCreateRequest request, String passwordHash) {
         userWriteLocks.lockOperatorForShare();
         if (request.departmentId() != null) {
             departmentAdminService.lockAssignableDepartment(request.departmentId());
