@@ -57,16 +57,22 @@
 | --- | --- | --- | --- |
 | 日志模块单测 | `mvn -B -o clean test "-Dtest=com.xinghe.cms.log.**"` | JDK25、`SPRING_DATASOURCE_PASSWORD` | **63 项全过** |
 | 审核模块单测 | `mvn -B -o clean test "-Dtest=com.xinghe.cms.review.**"` | 同上 + Docker MySQL（含 IT） | **170 项全过**（#30、#56、#57 均已合入 dev） |
-| 全量后端测试 | 完整命令见 §4.1（自动生成 Mockito 排除项） | JDK25、Docker MySQL、`SPRING_DATASOURCE_PASSWORD` | **321 项全过**（dev `c834385` 实测，2026-11-22，含 #57 标签绑定） |
+| 全量后端测试 | 完整命令见 §4.1（推荐 javaagent 全量） | JDK25、Docker MySQL、`SPRING_DATASOURCE_PASSWORD` | **840 项全过**（dev `6d2fed4` 实测，2026-11-29，含 #57 标签绑定与 #78/#79/#80 修复） |
 | 真实登录态手工验收 | 可直接执行的步骤见 §4.2 | **前置条件：`database/004_seed_review_log_demo.sql` 已导入目标库**；Docker mysql8/redis、jar、admin/editor/staff 账号 | 2026-11-22 用临时审核员账号走通登录→权限→待审→正文→通过/驳回→审核历史（证据 `项目指导/evidence/reviewer_flow_20261122_085611.txt`），随后在隔离库复核种子（`docs/操作日志说明.md` §9.2） |
 | 真实登录态 e2e 脚本 | 仓库外脚本 `课程设计/项目指导/scripts/run_e2e_review_log.ps1`（需本机 e2e 账号密码，按要求不入库） | Docker mysql8/redis、`004` 种子、jar、`SPRING_DATASOURCE_PASSWORD` 与账号密码 | **35 PASS / 0 FAIL / 0 SKIP**（2026-11-21，含审核历史、审核/发布命令、标签绑定；证据 `e2e_review_log_20261121_001357.txt`） |
 | 压测 | 仓库外脚本 `run_pressure_logs.ps1` | 同上 | PASS，见 §5 |
 
-> 本机完整 `mvn verify` 会因宿主机不允许外部进程 attach 而在 A/B/C 的 Mockito 测试类上报 `MockMaker` 失败（非 D 模块问题），§4.1 给出了可复现的排除方式。
+> 本机完整 `mvn verify` 会因宿主机不允许外部进程 attach 而在 A/B/C 的 Mockito 测试类上报 `MockMaker` 失败（非 D 模块问题）；§4.1 给出 javaagent 全量方式（推荐）与排除清单方式（备选）。
 
 ### 4.1 全量后端测试（团队可直接执行）
 
-本机（Windows + JDK25）不允许 Mockito 自 attach，需排除“引用了 Mockito 的测试类”。下面命令自动生成排除项，不需要手工维护类名清单：
+本机（Windows + JDK25）默认不允许 Mockito 自 attach。**推荐**先用 Mockito javaagent 一次跑全（840 项）：
+
+```powershell
+mvn -B -o clean verify -DargLine="-javaagent:$env:USERPROFILE\.m2\repository\org\mockito\mockito-core\5.23.0\mockito-core-5.23.0.jar -Dnet.bytebuddy.experimental=true"
+```
+
+若执行器仍不支持 attach，再用下面的备选命令（自动生成排除项，结果会少于 840）：
 
 ```powershell
 cd D:\大三第一学期\JAVA框架技术（一）\课程设计\enterprise-cms\backend
@@ -85,7 +91,7 @@ $ex = (Get-ChildItem src/test/java -Recurse -Filter *.java |
 mvn -B -o clean verify "-Dtest=$ex" "-Dsurefire.failIfNoSpecifiedTests=false"
 ```
 
-结果应为 **Tests run: 321, Failures: 0, Errors: 0**。在允许 attach 的机器或 CI 上可去掉 `-Dtest` 直接 `mvn verify`，A/B/C 的 Mockito 测试类会一起执行。
+javaagent 全量结果应为 **Tests run: 840, Failures: 0, Errors: 0**；排除写法少于 840（历史值 321 仅作参考，以实际输出为准）。
 
 ### 4.2 手工验收步骤（真实登录态）
 
@@ -100,7 +106,7 @@ cd D:\大三第一学期\JAVA框架技术（一）\课程设计\enterprise-cms\b
 $jar = (Get-ChildItem target\enterprise-cms-backend-*.jar | Select-Object -First 1).Name
 # 必须显式连到种子所在的库（与 §9.2 的 $db 保持一致），否则会查询默认库 enterprise_cms
 $env:SPRING_DATASOURCE_URL = "jdbc:mysql://127.0.0.1:3306/enterprise_cms_seedtest"
-$env:JAVA_HOME="E:\Java\jdk-25.0.5.0.3"; $env:SPRING_DATASOURCE_PASSWORD="<root 密码>"; $env:TZ="Asia/Shanghai"
+$env:JAVA_HOME="E:\Java\jdk-25.0.5.0.3"; $env:SPRING_DATASOURCE_PASSWORD="<root 密码>"  # TZ 可选，业务时间由连接池强制会话时区
 # 本机 Docker redis 若开启了密码（团队环境为 6379 且 requirepass），登录创建会话需要它；无密码可省略
 $env:SPRING_DATA_REDIS_PASSWORD="<redis 密码>"
 java -jar "target\$jar"   # 默认端口 8080
