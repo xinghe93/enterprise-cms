@@ -635,8 +635,9 @@ onMounted(async () => {
 <style scoped>
 .review-history-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
-  padding: 12px 20px; border: 1px solid var(--line); border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  padding: 12px 20px; border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-md);
+  background: var(--surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-xs), var(--glass-highlight);
 }
 .history-bar-label { font-size: 12.5px; font-weight: 500; color: var(--ink-secondary); }
 .history-id-input { width: 220px; }

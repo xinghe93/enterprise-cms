@@ -144,29 +144,31 @@ async function mutate(action) {
 <style scoped>
 .detail-paper { max-width: 920px; width: 100%; margin-inline: auto; overflow: hidden; box-shadow: var(--shadow-sm); }
 .paper-header {
-  background: linear-gradient(135deg, #eef3e7 0%, #f7f9f2 100%);
-  border-bottom: 1px solid var(--line); padding: clamp(22px, 4vw, 38px);
+  background:
+    radial-gradient(500px 220px at 95% 0%, rgba(99, 102, 241, 0.10), transparent 65%),
+    linear-gradient(135deg, #ffffff 0%, #f8faff 100%);
+  border-bottom: 1px solid var(--line); padding: clamp(24px, 4vw, 40px);
 }
 .article-byline, .paper-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .paper-header h1 {
-  margin: 12px 0 14px; font-family: "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
-  font-size: clamp(24px, 3.4vw, 36px); line-height: 1.4; color: var(--green); overflow-wrap: anywhere;
+  margin: 12px 0 14px; font-weight: 800; letter-spacing: -0.025em;
+  font-size: clamp(24px, 3.2vw, 34px); line-height: 1.32; color: var(--ink); overflow-wrap: anywhere;
 }
-.article-byline { color: var(--ink-secondary); font-size: 12.5px; }
+.article-byline { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .article-byline span { display: inline-flex; align-items: center; gap: 6px; }
 .paper-summary {
-  margin-top: 18px; padding: 10px 14px; border-inline-start: 3px solid var(--brand);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: rgba(255, 255, 255, 0.6);
+  margin-top: 18px; padding: 12px 16px; border-inline-start: 3px solid var(--brand);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--brand-soft);
   color: var(--ink-secondary); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px;
 }
 .paper-tags { margin-top: 16px; gap: 7px; }
 .article-body {
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.9;
-  padding: clamp(22px, 4vw, 38px); font-size: 15px; color: var(--ink); min-height: 180px;
+  padding: clamp(24px, 4vw, 40px); font-size: 15px; color: var(--ink); min-height: 180px;
 }
 .paper-actions {
-  padding: 16px clamp(22px, 4vw, 38px); border-top: 1px solid #ebf0e6;
-  background: var(--surface-subtle); display: flex; gap: 10px; flex-wrap: wrap;
+  padding: 16px clamp(24px, 4vw, 40px); border-top: 1px solid var(--line-soft);
+  background: #f8fafc; display: flex; gap: 10px; flex-wrap: wrap;
 }
 .paper-actions .el-button { margin: 0; }
 .tag-dialog-tip { margin-bottom: 12px; }

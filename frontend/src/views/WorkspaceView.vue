@@ -79,11 +79,11 @@ const visibleAreas = computed(() => filterWorkspaceAreas(areas, navigation, {
 <template>
   <section class="workspace-hero">
     <div class="hero-copy">
-      <p class="eyebrow">KNOWLEDGE WORKSPACE</p>
-      <h1>让知识，<br />有序流动。</h1>
+      <span class="hero-badge"><span class="hero-badge-dot" />EnterpriseCMS · 知识中枢</span>
+      <h1>让企业知识，<br /><span class="hero-highlight">高效沉淀与流动</span></h1>
       <p class="hero-description">
-        从一份经验，到团队的共同积累。<br />
-        在这里统一完成企业知识的创作、审核、发布与检索。
+        从一份经验，到团队的共同资产。<br />
+        在一个清爽统一的工作空间中完成知识创作、审核发布、权限管控与检索。
       </p>
       <div class="hero-actions">
         <RouterLink v-if="canVisitPortal" to="/portal" class="hero-link">前往知识门户 <AppIcon name="arrow" :size="17" /></RouterLink>
@@ -95,14 +95,16 @@ const visibleAreas = computed(() => filterWorkspaceAreas(areas, navigation, {
       <span class="art-orbit" />
       <div class="art-sheet art-sheet-back" />
       <div class="art-sheet art-sheet-front">
-        <span class="sheet-symbol">E /</span>
+        <div class="sheet-header">
+          <span class="sheet-symbol">E</span>
+          <span class="sheet-pill">已发布</span>
+        </div>
         <span class="sheet-line line-wide" />
         <span class="sheet-line" />
         <span class="sheet-line line-short" />
         <div class="sheet-grid"><span /><span /><span /></div>
-        <span class="sheet-foot">KNOWLEDGE, CONNECTED.</span>
+        <span class="sheet-foot">KNOWLEDGE · REVIEW · AUDIT</span>
       </div>
-      <span class="art-caption">CREATE. CONNECT. SHARE.</span>
     </div>
   </section>
 

@@ -1386,8 +1386,9 @@ onUnmounted(() => {
 .role-perm-tabs { margin-top: 2px; }
 .filter-card {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 16px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg);
-  padding: 16px 20px; margin-bottom: 16px; box-shadow: var(--shadow-xs);
+  background: var(--surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-lg);
+  padding: 16px 20px; margin-bottom: 16px; box-shadow: var(--shadow-sm), var(--glass-highlight);
 }
 .filter-grid {
   display: grid; flex: 1 1 480px;
@@ -1398,18 +1399,19 @@ onUnmounted(() => {
 .filter-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .filter-actions .el-button + .el-button { margin-left: 0; }
 .table-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xs); overflow: hidden;
+  background: var(--surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm), var(--glass-highlight); overflow: hidden;
 }
 .table-meta {
   display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 12px 20px; border-bottom: 1px solid #ebf0e6; font-size: 12.5px; color: var(--muted);
+  padding: 13px 20px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; font-weight: 500; color: var(--muted);
 }
 .table-wrap { min-height: 180px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace; font-size: 12.5px; color: var(--ink-secondary); }
 .pagination-wrap {
   display: flex; justify-content: flex-end; padding: 14px 20px;
-  border-top: 1px solid #ebf0e6; background: var(--surface);
+  border-top: 1px solid var(--line-soft); background: var(--surface);
 }
 .assign-alert { margin-bottom: 12px; }
 .assign-filter-bar { display: flex; gap: 10px; margin-bottom: 10px; }

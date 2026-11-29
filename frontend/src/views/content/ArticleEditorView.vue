@@ -181,7 +181,11 @@ async function reloadArticle() {
 .read-only-tags p { flex-basis: 100%; }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .editor-actions .el-button { margin: 0; }
-.conflict-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #f5efe3; padding: 10px 13px; border-radius: 5px; }
+.conflict-notice {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--el-color-warning-light-9); border: 1px solid var(--el-color-warning-light-8);
+  padding: 10px 14px; border-radius: var(--radius-sm);
+}
 @media (max-width: 600px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

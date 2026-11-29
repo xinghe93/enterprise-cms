@@ -6,13 +6,15 @@
 }
 .content-page .page-heading { margin: 0; }
 .content-page .content-panel {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-xs); min-width: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid rgba(255, 255, 255, 0.85);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm), var(--glass-highlight); min-width: 0; overflow: hidden;
 }
 .content-page .content-filters {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px;
-  padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg);
-  background: var(--surface); box-shadow: var(--shadow-xs);
+  padding: 16px 20px; border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-lg);
+  background: var(--surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-sm), var(--glass-highlight);
 }
 .content-page .content-filters label {
   display: grid; gap: 6px; flex: 1 1 155px; min-width: 0;
@@ -26,7 +28,7 @@
 .content-page .table-wrap { overflow: hidden; }
 .content-page .content-pagination {
   display: flex; justify-content: flex-end; padding: 14px 20px;
-  border-top: 1px solid #ebf0e6; background: var(--surface);
+  border-top: 1px solid var(--line-soft); background: var(--surface);
 }
 .content-page .field-help { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .content-page .text-link { color: var(--brand); font-weight: 500; transition: color .15s; }
