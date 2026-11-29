@@ -517,7 +517,7 @@ class RoleAdminServiceImplTests {
     /** 启停：系统内置 ADMIN 角色禁止停用（409），防止后台失去全部管理入口。 */
     @Test
     void setStatusDisablingBuiltinAdminRoleReturns409() {
-        when(sysRoleMapper.selectById(1L)).thenReturn(savedRole(1L, "ADMIN", "系统管理员"));
+        when(sysRoleMapper.selectByIdForUpdate(1L)).thenReturn(savedRole(1L, "ADMIN", "系统管理员"));
 
         assertThatThrownBy(() -> service.setStatus(1L, new RoleStatusRequest(0)))
                 .isInstanceOf(BusinessException.class)
@@ -528,6 +528,6 @@ class RoleAdminServiceImplTests {
                 });
 
         verify(sysRoleMapper, never()).update(any(SysRole.class), any(Wrapper.class));
-        verify(roleWriteAuditMarker, never()).roleStatusChanged();
+        verify(roleWriteAuditMarker, never()).roleStatusChanged(any(Runnable.class));
     }
 }
