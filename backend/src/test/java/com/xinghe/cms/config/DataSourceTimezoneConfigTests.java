@@ -62,4 +62,19 @@ class DataSourceTimezoneConfigTests {
         assertThat(legacySet.getBooleanProperty(PropertyKey.forceConnectionTimeZoneToSession).getValue())
                 .isTrue();
     }
+
+    @Test
+    void hikariDataSourceConfiguresConnectionAndJdbcSocketTimeouts() {
+        HikariDataSource hikari = (HikariDataSource) dataSource;
+        Properties props = hikari.getDataSourceProperties();
+
+        assertThat(hikari.getConnectionTimeout()).isEqualTo(5000L);
+        ConnectionUrl url = ConnectionUrl.getConnectionUrlInstance(
+                "jdbc:mysql://127.0.0.1:3306/enterprise_cms", props);
+        DefaultPropertySet propertySet = new DefaultPropertySet();
+        propertySet.initializeProperties(url.getMainHost().exposeAsProperties());
+
+        assertThat(propertySet.getIntegerProperty(PropertyKey.connectTimeout).getValue()).isEqualTo(3000);
+        assertThat(propertySet.getIntegerProperty(PropertyKey.socketTimeout).getValue()).isEqualTo(10000);
+    }
 }

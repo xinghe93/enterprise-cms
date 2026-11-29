@@ -115,6 +115,7 @@ class UserAdminServiceTests {
         assertEquals("2026-11-02T16:00:00.000", result.createdAt());
         InOrder order = inOrder(passwordHasher, mapper, departmentMapper, transactionManager);
         order.verify(passwordHasher).hash("12345678");
+        order.verify(transactionManager).getTransaction(any());
         order.verify(mapper).findUserForShare(2L);
         order.verify(departmentMapper).findByIdsForShare(List.of(3L, 1L));
         order.verify(mapper).insertUser("editor_demo", "pbkdf2$hash", "演示编辑", 3L);
@@ -310,7 +311,7 @@ class UserAdminServiceTests {
     @Test
     void listUsersEscapesWildcardsAndFiltersWholeSubtree() {
         when(mapper.findDescendantDepartmentIds(2L)).thenReturn(List.of(2L, 5L));
-        when(mapper.countUsers("%a!%b!_c%", List.of(2L, 5L), null)).thenReturn(1L);
+        when(mapper.countUsers("%a!%b!_c%", List.of(2L, 5L), null)).thenReturn(11L);
         when(mapper.findUsersPage("%a!%b!_c%", List.of(2L, 5L), null, 10L, 10L))
                 .thenReturn(List.of(profile(2L)));
         when(mapper.findRolesByUserIds(List.of(USER_ID))).thenReturn(List.of(
@@ -321,7 +322,21 @@ class UserAdminServiceTests {
         assertEquals(1, page.records().size());
         assertEquals("3", page.records().get(0).roles().get(0).id());
         assertEquals(0, page.records().get(0).roles().get(0).status());
-        assertEquals(1L, page.total());
+        assertEquals(11L, page.total());
+    }
+
+    @Test
+    void listUsersOutOfBoundsPageShortCircuitsDataQueryAndKeepsRealTotal() {
+        when(mapper.countUsers(null, null, null)).thenReturn(5L);
+
+        UserPageVO page = service.listUsers(new UserListQuery(1_000_001L, 10L, null, null, null));
+
+        assertEquals(List.of(), page.records());
+        assertEquals(5L, page.total());
+        assertEquals(1_000_001L, page.current());
+        assertEquals(10L, page.size());
+        verify(mapper, never()).findUsersPage(any(), any(), any(), anyLong(), anyLong());
+        verify(mapper, never()).findRolesByUserIds(anyList());
     }
 
     @Test

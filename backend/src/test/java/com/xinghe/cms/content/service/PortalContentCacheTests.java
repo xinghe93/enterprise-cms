@@ -22,6 +22,9 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.BadSqlGrammarException;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -73,7 +76,9 @@ class PortalContentCacheTests {
 
     @Test
     void taxonomyGenerationChangesTheKeyAndRedisFailureFallsBackToMysql() {
-        when(mapper.treeRevision()).thenReturn("tree-1", "tree-1", "tree-2", "tree-2");
+        // 首次未命中在快照内重读版本（tree-1, tree-1），二次命中只读 1 次（tree-1），
+        // 三次版本变更后未命中在快照内重读版本（tree-2, tree-2），四次 Redis 读取失败直接回源（tree-2）。
+        when(mapper.treeRevision()).thenReturn("tree-1", "tree-1", "tree-1", "tree-2", "tree-2", "tree-2");
         var time = LocalDateTime.of(2026, 11, 27, 9, 0);
         var child = new CategoryVO("2", "1", "子分类", 0, 1, List.of(), time, time);
         var root = new CategoryVO("1", null, "根分类", 0, 1, List.of(child), time, time);
@@ -86,6 +91,61 @@ class PortalContentCacheTests {
         clearInvocations(values);
         assertThat(cache.categoryTree(() -> List.of(root))).containsExactly(root);
         verify(values, never()).set(anyString(), anyString(), any(Duration.class));
+    }
+
+    @Test
+    void redisIoNeverRunsInsideDatabaseTransactionWhileMissReloadUsesReadOnlyRepeatableReadSnapshot() {
+        var txManager = new RecordingReadOnlyTxManager();
+        var txCache = new PortalContentCache(mapper, redis, JsonMapper.builder().build(), txManager, true);
+        var article = article("正文");
+        when(mapper.articleStamp(7)).thenReturn(new ArticleStamp("detail-version", 3, "作者"));
+        when(values.get(anyString())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return stored.get(call.getArgument(0));
+        });
+        doAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            stored.put(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(values).set(anyString(), anyString(), any(Duration.class));
+
+        assertThat(txCache.article(7, () -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+            assertThat(TransactionSynchronizationManager.getCurrentTransactionIsolationLevel())
+                    .isEqualTo(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            return article;
+        })).isEqualTo(article);
+        assertThat(txManager.begunCount).isEqualTo(1);
+        assertThat(txManager.committedCount).isEqualTo(1);
+
+        // 缓存命中不开启数据库事务，且 Redis get 仍在事务外执行。
+        assertThat(txCache.article(7, () -> { throw new AssertionError("缓存命中不应回源"); })).isEqualTo(article);
+        assertThat(txManager.begunCount).isEqualTo(1);
+    }
+
+    private static final class RecordingReadOnlyTxManager extends AbstractPlatformTransactionManager {
+        private int begunCount;
+        private int committedCount;
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+            begunCount++;
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+            committedCount++;
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+        }
     }
 
     @Test

@@ -174,6 +174,25 @@ class AuditLogAspectTests {
     }
 
     @Test
+    void afterCompletionClearsGeneratedIdPopulatedDuringBeforeCommit() throws Throwable {
+        beginTransactionSync();
+        writer.assignIdOnWrite = 1001L;
+
+        aspect.record(StubProceedingJoinPoint.returning("ok"), auditLog);
+
+        // 模拟 beforeCommit 写入成功日志并回填自增主键 id，但随后事务在提交阶段回滚。
+        for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+            synchronization.beforeCommit(false);
+            synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+        }
+
+        assertThat(writer.writtenInNewTransaction).hasSize(1);
+        OperationLog retryEntry = writer.writtenInNewTransaction.get(0);
+        assertThat(retryEntry.getId()).isNull();
+        assertThat(retryEntry.getResult()).isEqualTo("FAILURE");
+    }
+
+    @Test
     void throwingMethodInTransactionRethrowsAndWritesFailureAfterRollback() {
         beginTransactionSync();
         IllegalStateException failure = new IllegalStateException("业务失败");
@@ -318,11 +337,15 @@ class AuditLogAspectTests {
         private final List<OperationLog> written = new ArrayList<>();
         private final List<OperationLog> writtenInNewTransaction = new ArrayList<>();
         private boolean failOnWrite;
+        private Long assignIdOnWrite;
 
         @Override
         public void write(OperationLog log) {
             if (failOnWrite) {
                 throw new IllegalStateException("审计写入失败");
+            }
+            if (assignIdOnWrite != null) {
+                log.setId(assignIdOnWrite);
             }
             written.add(log);
         }

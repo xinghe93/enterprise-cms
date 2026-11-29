@@ -20,32 +20,26 @@ import org.springframework.stereotype.Component;
  * 失败则整个事务回滚（此时确实变了，回滚 + 报错符合"绝不出现业务生效但审计
  * 缺失"）。无状态变更路径在调用本类方法之前就已返回，不会产生任何审计记录。</p>
  *
- * <p><b>差集写入必须包在受审计代理内（本轮评审 P2）</b>：
- * {@link RolePermissionServiceImpl#replacePermissions} 的删旧 / 插新以
- * {@link Runnable} 传入 {@link #rolePermissionsChanged(Runnable)}，在代理方法
- * 内部执行。这样切面在"写库之前"就已注册好 {@code afterCompletion} 回调：
- * 删除成功、插入抛异常时，数据库事务回滚，切面仍能用独立新事务补记
- * {@code role.assign-permission / FAILURE}（《跨模块服务接口 V1.0》第 120、
- * 126 行"需要失败审计时在业务事务回滚后另行写 FAILURE / 失败日志在回滚后
- * 记录"）。旧实现把差集写入放在空锚点调用<b>之前</b>、写入全部返回后才调用
- * 锚点，Mapper 抛错时切面根本没进入、同步器没注册，回滚后漏记失败审计。
- * 切面 {@code durationMs} 对本方法统计的是差集写入耗时，不再是近似 0。</p>
- *
- * <p>启停接口 {@link #roleStatusChanged()} 仍是"确实变更"后的空锚点（本次评审
- * 范围仅为权限替换，保持既有语义不动）。创建与修改必然产生状态变更，
- * {@code @AuditLog} 仍直接标注在服务方法上，不经过本类。</p>
+ * <p><b>实际写库操作均包在受审计代理内</b>：
+ * {@link RoleAdminServiceImpl#setStatus} 的状态更新以 {@link Runnable} 传入
+ * {@link #roleStatusChanged(Runnable)}，{@link RolePermissionServiceImpl#replacePermissions}
+ * 的删旧 / 插新以 {@link Runnable} 传入 {@link #rolePermissionsChanged(Runnable)}，
+ * 在代理方法内部执行。这样切面在写库之前就已注册好事务同步器：写库抛异常时事务回滚，
+ * 切面仍能用独立新事务补记 {@code FAILURE}，且 {@code durationMs} 统计的是真实写库耗时。
+ * 创建与修改必然产生状态变更，{@code @AuditLog} 仍直接标注在服务方法上，不经过本类。</p>
  */
 @Component
 public class RoleWriteAuditMarker {
 
     /**
-     * 启停状态变更的审计锚点：调用即表示本次事务中角色状态已发生变更，
-     * 切面据此在事务提交时记录 role.status / SUCCESS。仅供
-     * {@link RoleAdminServiceImpl#setStatus} 在条件更新命中后经代理调用。
+     * 启停状态变更的审计代理：调用即表示本次事务中角色状态确实需要变更。
+     * 实际 UPDATE 以 {@code writeAction} 传入并在受 {@code @AuditLog} 环绕的代理内执行，
+     * 保证写入正常时随事务提交写 {@code role.status / SUCCESS}、写入抛错时事务回滚后补记
+     * {@code role.status / FAILURE}，且耗时统计覆盖真实写库过程。
      */
     @AuditLog(operation = "role.status")
-    public void roleStatusChanged() {
-        // 无业务逻辑：审计语义由切面实现（事务内注册同步器，beforeCommit 随事务提交）
+    public void roleStatusChanged(Runnable writeAction) {
+        writeAction.run();
     }
 
     /**

@@ -338,13 +338,19 @@ class UserAdminEndpointsHttpTests {
         verifyNoInteractions(userAdminService);
     }
 
-    /** 不溢出但极深的 OFFSET 也要拒绝，避免数据库为无效页码扫描大量行。 */
+    /** 未溢出的越界大页码交由 Service 短路返回 200 空分页并保留真实总数，不按 400 拒绝。 */
     @Test
-    void hugeButValidPageReturns400BeforeReachingService() throws Exception {
+    void hugeButValidNonOverflowingPagePassesThroughToService() throws Exception {
+        when(userAdminService.listUsers(any(UserListQuery.class)))
+                .thenReturn(new UserPageVO(List.of(), 5L, 1_000_001L, 10L));
+
         perform(get(USERS).param("current", "1000001").param("size", "10"), USERS)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400));
-        verifyNoInteractions(userAdminService);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records").isEmpty())
+                .andExpect(jsonPath("$.data.total").value(5))
+                .andExpect(jsonPath("$.data.current").value(1000001));
+
+        verify(userAdminService).listUsers(new UserListQuery(1_000_001L, 10L, null, null, null));
     }
 
     @Test
