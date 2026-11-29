@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -53,6 +54,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class UserStatusService {
 
     private static final Logger log = LoggerFactory.getLogger(UserStatusService.class);
+    private static final String ADMIN_ROLE_CODE = "ADMIN";
 
     /** 一次启停的结果：撤销用的版本号，以及是否为真正的 0→1 启用迁移。 */
     record StatusTransition(long version, boolean enabling) {
@@ -68,6 +70,8 @@ public class UserStatusService {
             UserAdminMapper userMapper, AuthSessionService sessions,
             UserAuditedActions auditedActions, UserWriteLocks userWriteLocks) {
         this.transactions = new TransactionTemplate(transactionManager);
+        // READ_COMMITTED 确保等待 ADMIN 角色锁后，剩余活跃管理员计数读到最新已提交状态，防止并发互相停用。
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.userMapper = userMapper;
         this.sessions = sessions;
         this.auditedActions = auditedActions;
@@ -115,6 +119,16 @@ public class UserStatusService {
             // 契约：重复设置同一状态返回 200，不写库。版本取当前 status_version，
             // 交给带版本的幂等撤销：仅当此前撤销失败（记录未抬高）才补偿执行。
             return new StatusTransition(current.statusVersion(), false);
+        }
+        if (status == 0) {
+            Long adminRoleId = userMapper.findUserRoleIdByCode(userId, ADMIN_ROLE_CODE);
+            if (adminRoleId != null && adminRoleId > 0) {
+                // 遵循全局 sys_user → sys_role 锁序：先锁 ADMIN 角色行串行化并发停用/降级，再核对是否还有其他启用管理员。
+                userMapper.lockRoleByCodeForUpdate(ADMIN_ROLE_CODE);
+                if (userMapper.countOtherActiveUsersWithRoleCode(ADMIN_ROLE_CODE, userId) == 0) {
+                    throw new BusinessException(ResultCode.CONFLICT, "系统至少保留一名启用的管理员");
+                }
+            }
         }
         int rows = userMapper.updateStatus(userId, status);
         if (rows != 1) {

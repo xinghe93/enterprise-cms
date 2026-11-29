@@ -513,4 +513,21 @@ class RoleAdminServiceImplTests {
         verify(operatorRowLockMapper, never()).selectOperatorForShare(any());
         verify(sysRoleMapper, never()).selectByIdForUpdate(any(Long.class));
     }
+
+    /** 启停：系统内置 ADMIN 角色禁止停用（409），防止后台失去全部管理入口。 */
+    @Test
+    void setStatusDisablingBuiltinAdminRoleReturns409() {
+        when(sysRoleMapper.selectById(1L)).thenReturn(savedRole(1L, "ADMIN", "系统管理员"));
+
+        assertThatThrownBy(() -> service.setStatus(1L, new RoleStatusRequest(0)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException ex = (BusinessException) e;
+                    assertThat(ex.getResultCode()).isEqualTo(ResultCode.CONFLICT);
+                    assertThat(ex.getMessage()).isEqualTo("系统内置管理员角色不可停用");
+                });
+
+        verify(sysRoleMapper, never()).update(any(SysRole.class), any(Wrapper.class));
+        verify(roleWriteAuditMarker, never()).roleStatusChanged();
+    }
 }

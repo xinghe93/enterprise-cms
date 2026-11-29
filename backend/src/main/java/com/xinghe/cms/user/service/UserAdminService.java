@@ -27,6 +27,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -49,8 +50,10 @@ public class UserAdminService {
 
     private static final DateTimeFormatter BUSINESS_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS");
+    private static final String ADMIN_ROLE_CODE = "ADMIN";
 
     private final TransactionTemplate transactions;
+    private final TransactionTemplate roleReplaceTransactions;
     private final UserAdminMapper mapper;
     private final PasswordHasher passwordHasher;
     private final RoleDirectoryService roleDirectory;
@@ -63,6 +66,9 @@ public class UserAdminService {
             UserAuditedActions auditedActions, UserWriteLocks userWriteLocks,
             DepartmentAdminService departmentAdminService) {
         this.transactions = new TransactionTemplate(transactionManager);
+        this.roleReplaceTransactions = new TransactionTemplate(transactionManager);
+        // READ_COMMITTED 确保等待 ADMIN 角色锁后，剩余活跃管理员计数读到最新已提交状态，防止并发撤权锁死系统。
+        this.roleReplaceTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.mapper = mapper;
         this.passwordHasher = passwordHasher;
         this.roleDirectory = roleDirectory;
@@ -189,7 +195,7 @@ public class UserAdminService {
      * 最后按关联差集更新 {@code sys_user_role}，提交后的集合等于请求集合。
      */
     public void replaceRoles(long userId, UserRolesUpdateRequest request) {
-        transactions.execute(transaction -> {
+        roleReplaceTransactions.execute(transaction -> {
             auditedActions.replaceRoles(() -> doReplaceRoles(userId, request));
             return null;
         });
@@ -197,10 +203,19 @@ public class UserAdminService {
 
     private void doReplaceRoles(long userId, UserRolesUpdateRequest request) {
         // 同一员工的角色分配通过目标员工行的排他锁串行化。
-        if (userWriteLocks.lockTargetAndOperator(userId, () -> mapper.findStatusForUpdate(userId)) == null) {
+        var user = userWriteLocks.lockTargetAndOperator(userId, () -> mapper.findStatusForUpdate(userId));
+        if (user == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "员工不存在");
         }
         List<Long> target = request.roleIds().stream().distinct().sorted().toList();
+        Long adminRoleId = mapper.findUserRoleIdByCode(userId, ADMIN_ROLE_CODE);
+        if (user.status() == 1 && adminRoleId != null && adminRoleId > 0 && !target.contains(adminRoleId)) {
+            // 必须在 lockAssignableRoles 之前先锁 ADMIN 角色行，保持全局锁序且不持其它角色锁等待 ADMIN。
+            mapper.lockRoleByCodeForUpdate(ADMIN_ROLE_CODE);
+            if (mapper.countOtherActiveUsersWithRoleCode(ADMIN_ROLE_CODE, userId) == 0) {
+                throw new BusinessException(ResultCode.CONFLICT, "系统至少保留一名启用的管理员");
+            }
+        }
         // 即使集合未变也要校验：既有停用角色不能借幂等语义继续保留。
         List<RoleRef> assignable = roleDirectory.lockAssignableRoles(target);
         if (assignable.size() != target.size()) {
