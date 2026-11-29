@@ -308,6 +308,58 @@ class UserAdminServiceTests {
     }
 
     @Test
+    void replaceRolesRemovingLastActiveAdminReturns409BeforeLockingTargetRoles() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(mapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(mapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(0L);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L))));
+
+        assertEquals(ResultCode.CONFLICT, exception.getResultCode());
+        assertEquals("系统至少保留一名启用的管理员", exception.getMessage());
+        InOrder order = inOrder(mapper);
+        order.verify(mapper).findStatusForUpdate(USER_ID);
+        order.verify(mapper).findUserRoleIdByCode(USER_ID, "ADMIN");
+        order.verify(mapper).lockRoleByCodeForUpdate("ADMIN");
+        order.verify(mapper).countOtherActiveUsersWithRoleCode("ADMIN", USER_ID);
+        verifyNoInteractions(roleDirectory);
+        verify(mapper, never()).deleteUserRole(any(), any());
+        verify(transactionManager).rollback(any());
+    }
+
+    @Test
+    void replaceRolesRemovingAdminSucceedsWhenAnotherActiveAdminExists() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(mapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(mapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(1L);
+        when(roleDirectory.lockAssignableRoles(List.of(2L)))
+                .thenReturn(List.of(new RoleRef(2L, "EDITOR", "内容编辑")));
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L));
+
+        service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L)));
+
+        verify(mapper).deleteUserRole(USER_ID, 1L);
+        verify(mapper).insertUserRoles(USER_ID, List.of(2L));
+        verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void replaceRolesRemovingAdminFromDisabledUserDoesNotRequireOtherActiveAdmin() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(new UserStatusSnapshot(0, 1L));
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(roleDirectory.lockAssignableRoles(List.of())).thenReturn(List.of());
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L));
+
+        service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of()));
+
+        verify(mapper, never()).lockRoleByCodeForUpdate(any());
+        verify(mapper).deleteUserRole(USER_ID, 1L);
+    }
+
+    @Test
     void listUsersEscapesWildcardsAndFiltersWholeSubtree() {
         when(mapper.findDescendantDepartmentIds(2L)).thenReturn(List.of(2L, 5L));
         when(mapper.countUsers("%a!%b!_c%", List.of(2L, 5L), null)).thenReturn(1L);

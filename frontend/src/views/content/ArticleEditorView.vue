@@ -74,6 +74,11 @@ async function save() {
     return
   }
 
+  if (countCodePoints(form.content) > 100000) {
+    formError.value = '文章正文最多 100000 个字符'
+    return
+  }
+
   const originalRoute = route.fullPath
   const wasEditing = editing.value
   const payload = articlePayload(form, article.value?.version)
@@ -151,7 +156,7 @@ async function reloadArticle() {
           <ElInput v-model="form.summary" aria-label="摘要" type="textarea" :rows="3" :maxlength="1000" :count-graphemes="countCodePoints" show-word-limit :disabled="saving" />
         </ElFormItem>
         <ElFormItem label="正文" required>
-          <ElInput v-model="form.content" aria-label="正文" type="textarea" :rows="13" :disabled="saving" />
+          <ElInput v-model="form.content" aria-label="正文" type="textarea" :rows="13" :maxlength="100000" :count-graphemes="countCodePoints" show-word-limit :disabled="saving" />
         </ElFormItem>
         <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
         <div v-if="conflict" class="conflict-notice">

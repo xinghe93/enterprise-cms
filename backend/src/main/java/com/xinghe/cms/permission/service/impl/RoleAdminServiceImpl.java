@@ -67,6 +67,9 @@ public class RoleAdminServiceImpl implements RoleAdminService {
     /** 角色名称上限（OpenAPI RoleCreate.roleName.maxLength，按 Unicode 码点计）。 */
     private static final int MAX_ROLE_NAME_LENGTH = 100;
 
+    /** 系统内置管理员角色编码：禁止停用，避免整个后台失去管理入口。 */
+    private static final String ADMIN_ROLE_CODE = "ADMIN";
+
     private final SysRoleMapper sysRoleMapper;
     private final OperatorRowLockMapper operatorRowLockMapper;
     private final CurrentUserProvider currentUserProvider;
@@ -179,6 +182,9 @@ public class RoleAdminServiceImpl implements RoleAdminService {
         SysRole role = sysRoleMapper.selectById(id);
         if (role == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "角色不存在");
+        }
+        if (status == 0 && ADMIN_ROLE_CODE.equals(role.getRoleCode())) {
+            throw new BusinessException(ResultCode.CONFLICT, "系统内置管理员角色不可停用");
         }
 
         // 契约：重复设置同一状态返回 200，幂等不重复写库。

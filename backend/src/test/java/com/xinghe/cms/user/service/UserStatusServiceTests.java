@@ -245,4 +245,45 @@ class UserStatusServiceTests {
         verify(userMapper, times(1)).updateStatus(USER_ID, 0);
         verify(sessions, times(2)).revokeAllForUserUpToVersion(USER_ID, V2);
     }
+
+    /** 保护系统唯一启用管理员：停用时返回 409、回滚事务且不触碰 Redis。 */
+    @Test
+    void disableLastActiveAdminReturns409AndRollsBackWithoutRevokingSessions() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(USER_ID, "admin", null));
+        when(userMapper.findStatusForUpdate(USER_ID)).thenReturn(new UserStatusSnapshot(1, V1));
+        when(userMapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(userMapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(userMapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(0L);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.changeStatus(USER_ID, 0));
+
+        assertEquals(ResultCode.CONFLICT, exception.getResultCode());
+        assertEquals("系统至少保留一名启用的管理员", exception.getMessage());
+        InOrder order = inOrder(userMapper);
+        order.verify(userMapper).findStatusForUpdate(USER_ID);
+        order.verify(userMapper).findUserRoleIdByCode(USER_ID, "ADMIN");
+        order.verify(userMapper).lockRoleByCodeForUpdate("ADMIN");
+        order.verify(userMapper).countOtherActiveUsersWithRoleCode("ADMIN", USER_ID);
+        verify(userMapper, never()).updateStatus(anyLong(), anyInt());
+        verify(transactionManager).rollback(txStatus);
+        verifyNoInteractions(sessions);
+    }
+
+    /** 存在其他启用管理员时允许停用当前管理员，并正常提交和撤销会话。 */
+    @Test
+    void disableAdminSucceedsWhenAnotherActiveAdminExists() {
+        when(userMapper.findStatusForUpdate(USER_ID)).thenReturn(new UserStatusSnapshot(1, V1));
+        when(userMapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(userMapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(userMapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(1L);
+        when(userMapper.updateStatus(USER_ID, 0)).thenReturn(1);
+        when(userMapper.findStatusVersion(USER_ID)).thenReturn(new UserStatusSnapshot(0, V2));
+
+        service.changeStatus(USER_ID, 0);
+
+        verify(userMapper).updateStatus(USER_ID, 0);
+        verify(transactionManager).commit(txStatus);
+        verify(sessions).revokeAllForUserUpToVersion(USER_ID, V2);
+    }
 }

@@ -67,6 +67,19 @@ public interface UserAdminMapper {
 
     List<Long> findRoleIdsByUserId(@Param("userId") Long userId);
 
+    /** 查询指定员工是否绑定指定编码的角色；已绑定时返回角色 ID，否则返回 {@code null}。 */
+    Long findUserRoleIdByCode(@Param("userId") Long userId, @Param("roleCode") String roleCode);
+
+    /**
+     * 在写事务内排他锁定指定编码的角色行（如 {@code ADMIN}），用于串行化并发的
+     * “停用管理员 / 撤销管理员角色”检查；必须在锁定 {@code sys_user} 行之后调用以保持全库锁序。
+     */
+    Long lockRoleByCodeForUpdate(@Param("roleCode") String roleCode);
+
+    /** 统计除指定员工外，仍处于启用状态且持有该启用角色的员工人数。 */
+    long countOtherActiveUsersWithRoleCode(@Param("roleCode") String roleCode,
+            @Param("excludeUserId") Long excludeUserId);
+
     int deleteUserRole(@Param("userId") Long userId, @Param("roleId") Long roleId);
 
     int insertUserRoles(@Param("userId") Long userId, @Param("roleIds") List<Long> roleIds);

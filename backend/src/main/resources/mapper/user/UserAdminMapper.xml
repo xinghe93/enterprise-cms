@@ -185,6 +185,33 @@
         ORDER BY role_id ASC
     </select>
 
+    <select id="findUserRoleIdByCode" resultType="java.lang.Long">
+        SELECT r.id
+        FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND r.role_code = #{roleCode}
+        LIMIT 1
+    </select>
+
+    <select id="lockRoleByCodeForUpdate" resultType="java.lang.Long">
+        SELECT id
+        FROM sys_role
+        WHERE role_code = #{roleCode}
+        FOR UPDATE
+    </select>
+
+    <select id="countOtherActiveUsersWithRoleCode" resultType="long">
+        SELECT COUNT(DISTINCT u.id)
+        FROM sys_user u
+        JOIN sys_user_role ur ON ur.user_id = u.id
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE r.role_code = #{roleCode}
+          AND r.status = 1
+          AND u.status = 1
+          AND u.id &lt;&gt; #{excludeUserId}
+    </select>
+
     <delete id="deleteUserRole">
         DELETE FROM sys_user_role
         WHERE user_id = #{userId} AND role_id = #{roleId}
