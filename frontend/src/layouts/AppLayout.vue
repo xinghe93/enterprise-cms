@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../components/AppIcon.vue'
@@ -11,6 +12,7 @@ const route = useRoute()
 const menuOpen = ref(false)
 const menuToggle = ref(null)
 const sidebar = ref(null)
+const mainScroll = ref(null)
 const mobileQuery = window.matchMedia('(max-width: 640px)')
 const isMobile = ref(mobileQuery.matches)
 const session = useSessionStore()
@@ -42,10 +44,11 @@ async function onMenuClick(item) {
 }
 
 watch(() => route.fullPath, async () => {
+  mainScroll.value?.setScrollTop(0)
   if (menuOpen.value) {
     menuOpen.value = false
     await nextTick()
-    document.querySelector('#main-content')?.focus()
+    document.querySelector('#main-content')?.focus({ preventScroll: true })
   }
 })
 function updateViewport(event) {
@@ -95,26 +98,28 @@ function trapFocus(event) {
         <span class="brand-mark">E<span> /</span></span>
         <span>Enterprise<span class="brand-cms">CMS</span><small>企业知识与内容管理</small></span>
       </RouterLink>
-      <nav aria-label="主要导航">
-        <div v-for="group in menuGroups" :key="group.title" class="nav-group">
-          <p class="nav-group-title">{{ group.title }}</p>
-          <RouterLink v-for="item in group.items" :key="item.path" :to="item.path" class="nav-link" active-class="is-active" @click="onMenuClick(item)">
-            <AppIcon :name="item.icon" :size="18" /><span>{{ item.title }}</span><span class="nav-active-dot" />
-          </RouterLink>
-        </div>
-        <!-- 仅在权限接口加载失败（unavailable）时展示重试入口；正常状态下由路由守卫、
-             同页菜单点击与刷新恢复自动同步权限，不在侧栏常驻额外按钮。 -->
-        <div v-if="permissionFailed" class="nav-group nav-group-utility">
-          <button
-            type="button"
-            class="nav-link nav-refresh-btn is-warning"
-            @click="retryPermissions"
-          >
-            <AppIcon name="refresh" :size="16" />
-            <span>权限加载失败，点击重试</span>
-          </button>
-        </div>
-      </nav>
+      <ElScrollbar class="sidebar-scroll" view-class="sidebar-scroll-view">
+        <nav aria-label="主要导航">
+          <div v-for="group in menuGroups" :key="group.title" class="nav-group">
+            <p class="nav-group-title">{{ group.title }}</p>
+            <RouterLink v-for="item in group.items" :key="item.path" :to="item.path" class="nav-link" active-class="is-active" @click="onMenuClick(item)">
+              <AppIcon :name="item.icon" :size="18" /><span>{{ item.title }}</span><span class="nav-active-dot" />
+            </RouterLink>
+          </div>
+          <!-- 仅在权限接口加载失败（unavailable）时展示重试入口；正常状态下由路由守卫、
+               同页菜单点击与刷新恢复自动同步权限，不在侧栏常驻额外按钮。 -->
+          <div v-if="permissionFailed" class="nav-group nav-group-utility">
+            <button
+              type="button"
+              class="nav-link nav-refresh-btn is-warning"
+              @click="retryPermissions"
+            >
+              <AppIcon name="refresh" :size="16" />
+              <span>权限加载失败，点击重试</span>
+            </button>
+          </div>
+        </nav>
+      </ElScrollbar>
       <div class="sidebar-note"><span class="status-dot" /><span>让知识成为团队的共同资产</span></div>
     </aside>
 
@@ -135,8 +140,16 @@ function trapFocus(event) {
           </span>
         </RouterLink>
       </header>
-      <main id="main-content" class="page-content" tabindex="-1"><RouterView /></main>
-      <footer class="app-footer"><span>EnterpriseCMS</span><span>企业内部知识与内容管理平台</span></footer>
+      <ElScrollbar ref="mainScroll" class="main-scroll" view-class="main-scroll-view">
+        <main id="main-content" class="page-content" tabindex="-1">
+          <RouterView v-slot="{ Component }">
+            <Transition name="page-fade" mode="out-in">
+              <component :is="Component" :key="route.name || route.path" />
+            </Transition>
+          </RouterView>
+        </main>
+        <footer class="app-footer"><span>EnterpriseCMS</span><span>企业内部知识与内容管理平台</span></footer>
+      </ElScrollbar>
     </div>
   </div>
 </template>

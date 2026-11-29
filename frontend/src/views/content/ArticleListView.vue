@@ -238,23 +238,44 @@ async function mutate(article, action) {
 <style scoped>
 .portal-heading {
   position: relative; overflow: hidden; align-items: center;
-  background: linear-gradient(135deg, #ecf2e4 0%, #f5f8ef 60%, #e7f0eb 100%);
-  border: 1px solid #d9e3cf; border-radius: 16px;
-  padding: clamp(22px, 3.2vw, 34px) clamp(22px, 3.6vw, 38px);
-  box-shadow: var(--shadow-xs);
+  background:
+    radial-gradient(520px 220px at 92% 10%, rgba(99, 102, 241, 0.18), transparent 65%),
+    radial-gradient(420px 200px at 8% 95%, rgba(14, 165, 233, 0.12), transparent 65%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.84) 0%, rgba(248, 250, 255, 0.78) 58%, rgba(245, 243, 255, 0.82) 100%);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-xl);
+  padding: clamp(24px, 3.2vw, 36px) clamp(24px, 3.6vw, 40px);
+  box-shadow: var(--shadow-sm), var(--glass-highlight);
 }
-.portal-heading h1 { font-family: "Songti SC", "Noto Serif CJK SC", "SimSun", serif; font-size: clamp(26px, 3vw, 36px); color: var(--green); }
-.portal-stamp { color: #719283; opacity: 0.7; flex: 0 0 auto; margin-inline-end: 8px; }
-.result-count { padding: 13px 22px; border-bottom: 1px solid #ebf0e6; color: var(--muted); font-size: 12.5px; background: var(--surface-subtle); }
-.library-item { padding: 20px 24px; border-bottom: 1px solid #ebf0e6; transition: background .15s ease; }
-.library-item:hover { background: var(--surface-hover); }
+.portal-heading h1 { font-size: clamp(26px, 3vw, 34px); font-weight: 800; letter-spacing: -0.025em; color: var(--ink); }
+.portal-stamp { color: var(--brand); opacity: 0.22; flex: 0 0 auto; margin-inline-end: 8px; transition: transform .35s var(--ease-spring); }
+.portal-heading:hover .portal-stamp { transform: scale(1.08) rotate(-6deg); }
+.result-count {
+  padding: 13px 24px; border-bottom: 1px solid rgba(226, 232, 240, 0.65);
+  color: var(--muted); font-size: 12.5px; font-weight: 500; background: rgba(248, 250, 252, 0.65);
+}
+.library-item {
+  position: relative; padding: 22px 24px; border-bottom: 1px solid rgba(226, 232, 240, 0.65);
+  transition: background .2s ease, padding-left .24s var(--ease-spring);
+}
+.library-item::before {
+  content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px;
+  border-radius: 0 4px 4px 0; background: var(--brand-gradient);
+  opacity: 0; transform: scaleY(0.4); transition: opacity .2s ease, transform .24s var(--ease-spring);
+}
+.library-item:hover { background: var(--surface-hover); padding-left: 28px; }
+.library-item:hover::before { opacity: 1; transform: scaleY(1); }
 .library-item:last-child { border-bottom: 0; }
-.library-item h2 { font-family: "Songti SC", "Noto Serif CJK SC", "SimSun", serif; font-size: 21px; font-weight: 600; margin: 7px 0; color: var(--ink); overflow-wrap: anywhere; }
-.library-item h2 a:hover { color: var(--brand); text-decoration: underline; text-underline-offset: 4px; }
-.library-meta, .library-byline { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-secondary); }
-.library-meta span:first-child { font-weight: 600; color: var(--brand); }
+.library-item h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.015em; margin: 9px 0 6px; color: var(--ink); overflow-wrap: anywhere; line-height: 1.4; }
+.library-item h2 a { transition: color .15s ease; }
+.library-item h2 a:hover { color: var(--brand); }
+.library-meta, .library-byline { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.library-meta span:first-child {
+  font-weight: 600; color: var(--brand); background: var(--brand-soft);
+  padding: 2px 10px; border-radius: 999px; font-size: 11.5px;
+}
 .library-byline { margin-top: 12px; }
-.library-summary { max-width: 78ch; color: var(--muted); line-height: 1.75; overflow-wrap: anywhere; font-size: 13.5px; }
+.library-summary { max-width: 80ch; color: var(--ink-secondary); line-height: 1.7; overflow-wrap: anywhere; font-size: 13.5px; }
 .row-summary { font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; margin-top: 2px; }
 .filter-error { flex-basis: 100%; font-size: 12px; color: var(--el-color-danger); }
 @media (max-width: 480px) {
