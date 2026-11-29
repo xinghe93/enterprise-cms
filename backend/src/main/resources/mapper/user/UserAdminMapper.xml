@@ -23,6 +23,13 @@
         FOR UPDATE
     </select>
 
+    <select id="findUserForShare" resultType="java.lang.Long">
+        SELECT id
+        FROM sys_user
+        WHERE id = #{userId}
+        FOR SHARE
+    </select>
+
     <!-- 更新状态后在同一事务内回读版本；此时行锁仍持有，读到的 status_version
          即本次变更（+1 后）的撤销版本。 -->
     <select id="findStatusVersion" resultMap="statusSnapshotMap">
@@ -178,9 +185,36 @@
         ORDER BY role_id ASC
     </select>
 
-    <delete id="deleteUserRoles">
+    <select id="findUserRoleIdByCode" resultType="java.lang.Long">
+        SELECT r.id
+        FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND r.role_code = #{roleCode}
+        LIMIT 1
+    </select>
+
+    <select id="lockRoleByCodeForUpdate" resultType="java.lang.Long">
+        SELECT id
+        FROM sys_role
+        WHERE role_code = #{roleCode}
+        FOR UPDATE
+    </select>
+
+    <select id="countOtherActiveUsersWithRoleCode" resultType="long">
+        SELECT COUNT(DISTINCT u.id)
+        FROM sys_user u
+        JOIN sys_user_role ur ON ur.user_id = u.id
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE r.role_code = #{roleCode}
+          AND r.status = 1
+          AND u.status = 1
+          AND u.id &lt;&gt; #{excludeUserId}
+    </select>
+
+    <delete id="deleteUserRole">
         DELETE FROM sys_user_role
-        WHERE user_id = #{userId}
+        WHERE user_id = #{userId} AND role_id = #{roleId}
     </delete>
 
     <insert id="insertUserRoles">
@@ -190,21 +224,6 @@
             (#{userId}, #{roleId})
         </foreach>
     </insert>
-
-    <!-- MySQL 8.4 递归 CTE；UNION DISTINCT 让脏数据里的环自然终止，不会无限递归。
-         返回「目标 → 根」的整条祖先链状态：空列表即部门不存在。 -->
-    <select id="findDepartmentChainStatuses" resultType="java.lang.Integer">
-        WITH RECURSIVE chain (id, parent_id, status) AS (
-            SELECT id, parent_id, status
-            FROM sys_department
-            WHERE id = #{departmentId}
-            UNION DISTINCT
-            SELECT d.id, d.parent_id, d.status
-            FROM sys_department d
-            JOIN chain c ON d.id = c.parent_id
-        )
-        SELECT status FROM chain
-    </select>
 
     <select id="findDescendantDepartmentIds" resultType="java.lang.Long">
         WITH RECURSIVE subtree (id) AS (

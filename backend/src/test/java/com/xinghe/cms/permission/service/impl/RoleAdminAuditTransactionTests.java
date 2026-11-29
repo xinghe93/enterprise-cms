@@ -14,6 +14,7 @@ import com.xinghe.cms.log.aspect.AuditLogAspect;
 import com.xinghe.cms.log.entity.OperationLog;
 import com.xinghe.cms.log.service.AuditLogWriter;
 import com.xinghe.cms.permission.entity.SysRole;
+import com.xinghe.cms.permission.mapper.OperatorRowLockMapper;
 import com.xinghe.cms.permission.mapper.SysRoleMapper;
 import com.xinghe.cms.permission.request.RoleStatusRequest;
 import com.xinghe.cms.permission.request.RoleUpdateRequest;
@@ -134,7 +135,7 @@ class RoleAdminAuditTransactionTests {
      */
     @Test
     void idempotentStatusChangeSkipsAuditEntirely() {
-        when(sysRoleMapper.selectById(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
 
         service.setStatus(37L, new RoleStatusRequest(1));
 
@@ -144,13 +145,9 @@ class RoleAdminAuditTransactionTests {
         assertThat(writer.writtenInNewTransaction).isEmpty();
     }
 
-    /**
-     * 评审 P2：状态实际变更（条件更新命中）时审计在业务事务内写入并随事务提交
-     * ——与 update 的直接标注等价，只是触发点从方法入口移到写入确认之后。
-     */
     @Test
     void statusChangeAuditIsWrittenInsideBusinessTransactionAndCommitsWithIt() {
-        when(sysRoleMapper.selectById(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
         when(sysRoleMapper.update(any(SysRole.class), any(Wrapper.class))).thenReturn(1);
 
         service.setStatus(37L, new RoleStatusRequest(0));
@@ -160,15 +157,13 @@ class RoleAdminAuditTransactionTests {
         OperationLog entry = writer.written.get(0);
         assertThat(entry.getOperation()).isEqualTo("role.status");
         assertThat(entry.getResult()).isEqualTo("SUCCESS");
-        // 写入瞬间事务仍激活 = beforeCommit 阶段，与启停写入同一事务
         assertThat(writer.txActiveAtWrite).containsExactly(true);
         assertThat(writer.writtenInNewTransaction).isEmpty();
     }
 
-    /** 评审 P2：状态变更路径上审计写入失败 → 业务事务整体回滚（不可能出现变更生效但审计缺失）。 */
     @Test
     void statusChangeAuditWriteFailureRollsBackBusinessTransaction() {
-        when(sysRoleMapper.selectById(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
         when(sysRoleMapper.update(any(SysRole.class), any(Wrapper.class))).thenReturn(1);
         writer.failOnWrite = true;
 
@@ -177,12 +172,29 @@ class RoleAdminAuditTransactionTests {
                 .hasMessage("审计写入失败");
 
         assertThat(txManager.outcomes).containsExactly("ROLLBACK");
-        // 状态变更写库已执行，但事务回滚后不生效；成功日志已撤销，仅补记 FAILURE
         verify(sysRoleMapper).update(any(SysRole.class), any(Wrapper.class));
         assertThat(writer.written).isEmpty();
         assertThat(writer.writtenInNewTransaction).hasSize(1);
         assertThat(writer.writtenInNewTransaction.get(0).getResult()).isEqualTo("FAILURE");
         assertThat(writer.writtenInNewTransaction.get(0).getOperation()).isEqualTo("role.status");
+    }
+
+    /** 写库异常（如锁等待超时/死锁）发生在审计代理内：事务回滚并补记 role.status / FAILURE。 */
+    @Test
+    void statusChangeDbUpdateFailureRollsBackAndRecordsFailureAudit() {
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(role(37L, "EDITOR", "编辑"));
+        when(sysRoleMapper.update(any(SysRole.class), any(Wrapper.class)))
+                .thenThrow(new IllegalStateException("DB lock wait timeout"));
+
+        assertThatThrownBy(() -> service.setStatus(37L, new RoleStatusRequest(0)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("DB lock wait timeout");
+
+        assertThat(txManager.outcomes).containsExactly("ROLLBACK");
+        assertThat(writer.written).isEmpty();
+        assertThat(writer.writtenInNewTransaction).hasSize(1);
+        assertThat(writer.writtenInNewTransaction.get(0).getOperation()).isEqualTo("role.status");
+        assertThat(writer.writtenInNewTransaction.get(0).getResult()).isEqualTo("FAILURE");
     }
 
     private static SysRole role(long id, String code, String name) {
@@ -282,8 +294,15 @@ class RoleAdminAuditTransactionTests {
         }
 
         @Bean
-        RoleAdminServiceImpl roleAdminService(SysRoleMapper sysRoleMapper, RoleWriteAuditMarker roleWriteAuditMarker) {
-            return new RoleAdminServiceImpl(sysRoleMapper, roleWriteAuditMarker);
+        OperatorRowLockMapper operatorRowLockMapper() {
+            return mock(OperatorRowLockMapper.class);
+        }
+
+        @Bean
+        RoleAdminServiceImpl roleAdminService(SysRoleMapper sysRoleMapper, RoleWriteAuditMarker roleWriteAuditMarker,
+                OperatorRowLockMapper operatorRowLockMapper, CurrentUserProvider currentUserProvider) {
+            return new RoleAdminServiceImpl(sysRoleMapper, roleWriteAuditMarker, operatorRowLockMapper,
+                    currentUserProvider);
         }
 
         @Bean

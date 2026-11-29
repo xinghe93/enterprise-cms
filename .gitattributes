@@ -1,0 +1,7 @@
+# 统一换行：仓库内文本文件按 LF 存储，避免 Windows/macOS 间整文件 diff。
+* text=auto eol=lf
+
+# 仅在 Windows 上执行的脚本保留 CRLF。
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf

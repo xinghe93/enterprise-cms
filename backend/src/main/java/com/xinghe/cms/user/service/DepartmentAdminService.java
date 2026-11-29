@@ -23,6 +23,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -33,8 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 删除前检查子部门与全部员工引用（含停用员工）；移动到自身或后代父节点返回 409；
  * 原父节点不变时可保留停用引用，换父节点才检查目标及整条祖先链。</p>
  *
- * <p>树、祖先链、后代集合都基于一次 {@code findAll()} 在内存中构建：避免 N+1 查询，
- * 也避免依赖特定数据库的递归 CTE 语法。写操作使用编程式事务，返回时已提交或回滚。</p>
+ * <p>树、层级编辑的祖先链及后代集合基于批量加载的部门行在内存中构建。
+ * 部门写操作使用编程式事务，返回时已提交或回滚。</p>
  *
  * <p><strong>层级写的并发一致性</strong>：create/update 在写事务内先调用
  * {@code findAllForUpdate()} 按 id 升序锁定整棵部门树，防环/父链校验与写入基于同一份
@@ -59,12 +61,14 @@ public class DepartmentAdminService {
     private final TransactionTemplate transactions;
     private final DepartmentAdminMapper mapper;
     private final DepartmentAuditedActions auditedActions;
+    private final UserWriteLocks userWriteLocks;
 
     public DepartmentAdminService(PlatformTransactionManager transactionManager,
-            DepartmentAdminMapper mapper, DepartmentAuditedActions auditedActions) {
+            DepartmentAdminMapper mapper, DepartmentAuditedActions auditedActions, UserWriteLocks userWriteLocks) {
         this.transactions = new TransactionTemplate(transactionManager);
         this.mapper = mapper;
         this.auditedActions = auditedActions;
+        this.userWriteLocks = userWriteLocks;
     }
 
     /** status 为 null 时返回全部状态；否则返回匹配节点 + 必要祖先（祖先保持真实 status）。 */
@@ -77,6 +81,17 @@ public class DepartmentAdminService {
         return buildForest(all, keepIds, null);
     }
 
+    /** 校验并共享锁定新分配的部门及其祖先，直到员工写事务结束。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockAssignableDepartment(long departmentId) {
+        List<Long> candidateIds = mapper.findAncestorIds(departmentId);
+        if (candidateIds.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
+        }
+        // 候选路径可能已被并发修改，校验以锁定读得到的父节点和状态为准。
+        requireEnabledChain(mapper.findByIdsForShare(candidateIds), departmentId);
+    }
+
     /** 创建默认启用、children=[]；新父部门及祖先必须启用；deptCode 重复 409。 */
     public DepartmentVO create(DepartmentCreateRequest request) {
         return transactions.execute(transaction ->
@@ -85,6 +100,7 @@ public class DepartmentAdminService {
 
     /** 实际创建动作：在事务内、审计切面内执行。 */
     private DepartmentVO doCreate(DepartmentCreateRequest request) {
+        userWriteLocks.lockOperatorForShare();
         // 父链校验必须基于加锁的当前读，避免并发删除/停用父部门后仍按旧快照写入。
         // 根节点无父链可校验，不必锁树。
         if (request.parentId() != null) {
@@ -115,6 +131,7 @@ public class DepartmentAdminService {
 
     /** 实际修改动作：在事务内、审计切面内执行。 */
     private DepartmentVO doUpdate(long id, DepartmentUpdateRequest request) {
+        userWriteLocks.lockOperatorForShare();
         // 先按 id 升序锁住整棵树，后续的防环/父链校验与 updateNode 都基于同一份受保护快照。
         // 只锁当前节点会让两个根互换父节点的并发移动各自通过校验，提交后形成环。
         List<DepartmentRow> all = mapper.findAllForUpdate();
@@ -167,6 +184,7 @@ public class DepartmentAdminService {
 
     /** 实际删除动作：在事务内、审计切面内执行。 */
     private void doDelete(long id) {
+        userWriteLocks.lockOperatorForShare();
         if (mapper.findByIdForUpdate(id) == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
         }
@@ -189,6 +207,7 @@ public class DepartmentAdminService {
 
     /** 实际启停动作：在事务内、审计切面内执行。 */
     private void doChangeStatus(long id, int status) {
+        userWriteLocks.lockOperatorForShare();
         DepartmentRow locked = mapper.findByIdForUpdate(id);
         if (locked == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
@@ -310,7 +329,10 @@ public class DepartmentAdminService {
             }
             DepartmentRow row = byId.get(current);
             if (row == null) {
-                throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
+                if (current.equals(parentId)) {
+                    throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
+                }
+                throw new BusinessException(ResultCode.CONFLICT, "部门层级已变更，请重试");
             }
             if (row.status() == null || row.status() != ENABLED) {
                 throw new BusinessException(ResultCode.CONFLICT, "部门或上级部门已停用");

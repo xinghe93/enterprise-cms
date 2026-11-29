@@ -201,6 +201,43 @@ class ArticleWriteHttpTests {
     }
 
     @Test
+    void rejectsContentExceedingMaxCodePointsOnCreateAndUpdate() throws Exception {
+        grant("article:create", "article:update");
+        String tooLongAscii = "x".repeat(ArticleDraft.MAX_CONTENT_LENGTH + 1);
+        String tooLongEmoji = "😀".repeat(ArticleDraft.MAX_CONTENT_LENGTH + 1);
+
+        mvc.perform(json(HttpMethod.POST, BASE,
+                        "{\"title\":\"文档\",\"content\":\"" + tooLongAscii + "\",\"categoryId\":\"5\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mvc.perform(json(HttpMethod.POST, BASE,
+                        "{\"title\":\"文档\",\"content\":\"" + tooLongEmoji + "\",\"categoryId\":\"5\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mvc.perform(json(HttpMethod.PUT, BASE + "/" + ID,
+                        "{\"title\":\"文档\",\"summary\":null,\"content\":\"" + tooLongAscii
+                                + "\",\"categoryId\":\"5\",\"tagIds\":[],\"version\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(drafts, articles, tags, auditWriter);
+    }
+
+    @Test
+    void acceptsContentAtExactMaxCodePointsIncludingNonBmpCharacters() throws Exception {
+        grant("article:create");
+        String exactBoundary = "😀".repeat(ArticleDraft.MAX_CONTENT_LENGTH);
+        ArticleDraft expectedDraft = new ArticleDraft("文档", null, exactBoundary, 5L);
+        when(drafts.create(expectedDraft)).thenReturn(ID);
+        storedArticle(0, List.of());
+
+        mvc.perform(json(HttpMethod.POST, BASE,
+                        "{\"title\":\"文档\",\"content\":\"" + exactBoundary + "\",\"categoryId\":\"5\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        verify(drafts).create(expectedDraft);
+    }
+
+    @Test
     void requiresCompleteSaveAndCanonicalVersions() throws Exception {
         grant("article:update", "article:delete", "article:submit");
         mvc.perform(json(HttpMethod.PUT, BASE + "/" + ID, SAVE.replace("\"summary\":null,", "")))

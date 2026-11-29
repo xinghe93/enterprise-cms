@@ -22,10 +22,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -48,22 +50,31 @@ public class UserAdminService {
 
     private static final DateTimeFormatter BUSINESS_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS");
-    private static final int ENABLED = 1;
+    private static final String ADMIN_ROLE_CODE = "ADMIN";
 
     private final TransactionTemplate transactions;
+    private final TransactionTemplate roleReplaceTransactions;
     private final UserAdminMapper mapper;
     private final PasswordHasher passwordHasher;
     private final RoleDirectoryService roleDirectory;
     private final UserAuditedActions auditedActions;
+    private final UserWriteLocks userWriteLocks;
+    private final DepartmentAdminService departmentAdminService;
 
     public UserAdminService(PlatformTransactionManager transactionManager, UserAdminMapper mapper,
             PasswordHasher passwordHasher, RoleDirectoryService roleDirectory,
-            UserAuditedActions auditedActions) {
+            UserAuditedActions auditedActions, UserWriteLocks userWriteLocks,
+            DepartmentAdminService departmentAdminService) {
         this.transactions = new TransactionTemplate(transactionManager);
+        this.roleReplaceTransactions = new TransactionTemplate(transactionManager);
+        // READ_COMMITTED 确保等待 ADMIN 角色锁后，剩余活跃管理员计数读到最新已提交状态，防止并发撤权锁死系统。
+        this.roleReplaceTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.mapper = mapper;
         this.passwordHasher = passwordHasher;
         this.roleDirectory = roleDirectory;
         this.auditedActions = auditedActions;
+        this.userWriteLocks = userWriteLocks;
+        this.departmentAdminService = departmentAdminService;
     }
 
     /**
@@ -71,6 +82,12 @@ public class UserAdminService {
      * status 省略为全部；keyword 按 username / realName 字面包含。
      */
     public UserPageVO listUsers(UserListQuery query) {
+        long offset;
+        try {
+            offset = Math.multiplyExact(query.current() - 1, query.size());
+        } catch (ArithmeticException exception) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "分页偏移量超出允许范围");
+        }
         String keywordPattern = likePattern(query.keyword());
         List<Long> departmentIds = query.departmentId() == null
                 ? null
@@ -80,14 +97,9 @@ public class UserAdminService {
             return emptyPage(query);
         }
         long total = mapper.countUsers(keywordPattern, departmentIds, query.status());
-        if (total == 0) {
-            return emptyPage(query);
-        }
-        long offset;
-        try {
-            offset = Math.multiplyExact(query.current() - 1, query.size());
-        } catch (ArithmeticException exception) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "分页偏移量超出允许范围");
+        // 越界页直接短路返回空列表并保留真实总数，避免对无数据页执行深分页 OFFSET 扫描。
+        if (total == 0 || offset >= total) {
+            return new UserPageVO(List.of(), total, query.current(), query.size());
         }
         List<UserProfileRow> rows = mapper.findUsersPage(
                 keywordPattern, departmentIds, query.status(), offset, query.size());
@@ -109,14 +121,17 @@ public class UserAdminService {
 
     /** 创建默认启用、无角色；部门引用不存在 404，目标或祖先停用 409，用户名重复 409。 */
     public UserVO createUser(UserCreateRequest request) {
-        return transactions.execute(transaction -> auditedActions.createUser(() -> doCreateUser(request)));
+        // PBKDF2 21 万次迭代为纯 CPU 耗时操作，移至数据库事务外计算避免白占连接池连接。
+        String passwordHash = passwordHasher.hash(request.password());
+        return transactions.execute(
+                transaction -> auditedActions.createUser(() -> doCreateUser(request, passwordHash)));
     }
 
-    private UserVO doCreateUser(UserCreateRequest request) {
+    private UserVO doCreateUser(UserCreateRequest request, String passwordHash) {
+        userWriteLocks.lockOperatorForShare();
         if (request.departmentId() != null) {
-            requireEnabledDepartmentChain(request.departmentId());
+            departmentAdminService.lockAssignableDepartment(request.departmentId());
         }
-        String passwordHash = passwordHasher.hash(request.password());
         try {
             mapper.insertUser(request.username(), passwordHash, request.realName(),
                     request.departmentId());
@@ -124,9 +139,7 @@ public class UserAdminService {
             // 契约 8.1：唯一键冲突转 409，不能被兜底异常处理器变成 500。
             throw new BusinessException(ResultCode.CONFLICT, "登录账号已存在");
         } catch (DataIntegrityViolationException exception) {
-            // 已知外键引用冲突（并发删除部门）转 409；不把所有 SQL 异常一概当冲突。
-            // sys_user 只有 fk_user_department 一个外键，其余完整性约束（长度/非空/
-            // CHECK status）都已在前置严格校验中排除，因此能到这里的基本是并发部门变更。
+            // 部门外键拒绝写入时按契约返回 409。
             throw new BusinessException(ResultCode.CONFLICT, "部门已变更，请重试");
         }
         // 时间由数据库生成后回读，不接受客户端伪造时间；新建账号 roles 恒为 []。
@@ -151,20 +164,20 @@ public class UserAdminService {
     }
 
     private UserVO doUpdateUser(long userId, UserUpdateRequest request) {
-        UserProfileRow current = mapper.findProfileForUpdate(userId);
+        UserProfileRow current = userWriteLocks.lockTargetAndOperator(userId,
+                () -> mapper.findProfileForUpdate(userId));
         if (current == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "员工不存在");
         }
         if (request.departmentId() != null
                 && !Objects.equals(request.departmentId(), current.departmentId())) {
-            requireEnabledDepartmentChain(request.departmentId());
+            departmentAdminService.lockAssignableDepartment(request.departmentId());
         }
         int rows;
         try {
             rows = mapper.updateProfile(userId, request.realName(), request.departmentId());
         } catch (DataIntegrityViolationException exception) {
-            // 校验通过后目标部门仍可能被并发删除：与创建入口一样转 409，
-            // 不能落到通用 500。sys_user 只有 fk_user_department 一个外键。
+            // 部门外键拒绝写入时，与创建入口一样转 409。
             throw new BusinessException(ResultCode.CONFLICT, "部门已变更，请重试");
         }
         // rows == 0 是 MySQL 的正常语义：值未变化时 affected rows 为 0，按幂等成功处理。
@@ -178,45 +191,48 @@ public class UserAdminService {
     }
 
     /**
-     * 全量替换角色：事务内先锁定并校验用户，再调用 B 的共享服务锁定启用角色，
-     * 最后整体替换 {@code sys_user_role}；集合相同不重复插关联（契约 8.1）。
+     * 全量替换角色：事务内先锁定用户行，再调用 B 的共享服务锁定启用角色，
+     * 最后按关联差集更新 {@code sys_user_role}，提交后的集合等于请求集合。
      */
     public void replaceRoles(long userId, UserRolesUpdateRequest request) {
-        transactions.execute(transaction -> {
+        roleReplaceTransactions.execute(transaction -> {
             auditedActions.replaceRoles(() -> doReplaceRoles(userId, request));
             return null;
         });
     }
 
     private void doReplaceRoles(long userId, UserRolesUpdateRequest request) {
-        // FOR UPDATE 锁定 sys_user 行直到事务结束：并发的角色全量替换会在这一行上串行化，
-        // 因此后续「读现有集合 → 删除 → 插入」基于同一最新快照，不会相互覆盖。
-        if (mapper.findStatusForUpdate(userId) == null) {
+        // 同一员工的角色分配通过目标员工行的排他锁串行化。
+        var user = userWriteLocks.lockTargetAndOperator(userId, () -> mapper.findStatusForUpdate(userId));
+        if (user == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "员工不存在");
         }
         List<Long> target = request.roleIds().stream().distinct().sorted().toList();
+        Long adminRoleId = mapper.findUserRoleIdByCode(userId, ADMIN_ROLE_CODE);
+        if (user.status() == 1 && adminRoleId != null && adminRoleId > 0 && !target.contains(adminRoleId)) {
+            // 必须在 lockAssignableRoles 之前先锁 ADMIN 角色行，保持全局锁序且不持其它角色锁等待 ADMIN。
+            mapper.lockRoleByCodeForUpdate(ADMIN_ROLE_CODE);
+            if (mapper.countOtherActiveUsersWithRoleCode(ADMIN_ROLE_CODE, userId) == 0) {
+                throw new BusinessException(ResultCode.CONFLICT, "系统至少保留一名启用的管理员");
+            }
+        }
         // 即使集合未变也要校验：既有停用角色不能借幂等语义继续保留。
         List<RoleRef> assignable = roleDirectory.lockAssignableRoles(target);
         if (assignable.size() != target.size()) {
             throw new BusinessException(ResultCode.NOT_FOUND, "角色不存在");
         }
-        // findRoleIdsByUserId 按 role_id ASC 返回（见 Mapper XML），与 sorted target 同序。
         List<Long> current = mapper.findRoleIdsByUserId(userId);
-        if (!current.equals(target)) {
-            mapper.deleteUserRoles(userId);
-            if (!target.isEmpty()) {
-                mapper.insertUserRoles(userId, target);
+        Set<Long> targetIds = Set.copyOf(target);
+        Set<Long> currentIds = Set.copyOf(current);
+        // 仅删除现存的完整主键，避免范围删除锁住其他员工新增关联所需的间隙。
+        for (Long roleId : current) {
+            if (!targetIds.contains(roleId)) {
+                mapper.deleteUserRole(userId, roleId);
             }
         }
-    }
-
-    private void requireEnabledDepartmentChain(Long departmentId) {
-        List<Integer> chain = mapper.findDepartmentChainStatuses(departmentId);
-        if (chain == null || chain.isEmpty()) {
-            throw new BusinessException(ResultCode.NOT_FOUND, "部门不存在");
-        }
-        if (chain.stream().anyMatch(status -> status == null || status != ENABLED)) {
-            throw new BusinessException(ResultCode.CONFLICT, "部门或上级部门已停用");
+        List<Long> added = target.stream().filter(roleId -> !currentIds.contains(roleId)).toList();
+        if (!added.isEmpty()) {
+            mapper.insertUserRoles(userId, added);
         }
     }
 

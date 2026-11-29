@@ -10,14 +10,15 @@
 
 | 序号 | 文件 | 类型 | 幂等性 | 说明 |
 | --- | --- | --- | --- | --- |
-| 1 | `001_init.sql` | 建表 DDL | 可重复（`IF NOT EXISTS`） | 一步建齐 12 张核心表（含 `sys_user.status_version` 与全部高频查询复合索引） |
+| 1 | `001_init.sql` | 建表 DDL | 可重复（`IF NOT EXISTS`） | 一步建齐 12 张业务表（含 `sys_user.status_version` 与全部高频查询复合索引） |
 | 2 | `002_seed_permission_baseline.sql` | 权限基线种子（B） | 可重复（缺则补） | 初始化 4 个角色、53 个 API 权限项及 95 条默认角色权限关联 |
 | 3 | `003_seed_user_baseline.sql` | 用户组织种子（A） | 可重复（指纹保护） | 初始化 2 个演示部门与 4 个本地测试账号（仅限本地/课程开发环境） |
 | 4 | `004_seed_review_log_demo.sql` | 演示种子（D，可选） | 可重复（固定 ID 守卫） | 初始化课程演示分类 1、标签 2、文章 5、审核历史 2、标签关联 2 |
+| 5 | `005_portal_cache_revision.sql` | 门户缓存迁移（启用缓存时必需） | 可重复（重跑更新缓存版本） | 创建门户文章详情与分类树的缓存版本表 |
 
 > **重要注意事项**：
 > - `001_init.sql` 不包含 `DROP DATABASE`，以兼容后端 3 个真实 MySQL 集成测试（`ReviewQueryServiceMysqlIT`、`PendingReviewServiceMysqlIT`、`ArticleTagServiceMysqlIT`）。
-> - `001`～`004` 均统一包含 `USE enterprise_cms;`；如需导入到隔离测试库（如 `enterprise_cms_bench`），请在导入副本中替换所有 `USE` 的目标库名，以及 `001` 的 `CREATE DATABASE` 目标库名。
+> - `001`～`005` 均统一包含 `USE enterprise_cms;`；如需导入到隔离测试库（如 `enterprise_cms_bench`），请在导入副本中替换所有 `USE` 的目标库名，以及 `001` 的 `CREATE DATABASE` 目标库名。
 > - `004_seed_review_log_demo.sql` 使用固定大主键（`990101`、`990301`–`990305`、`990601`–`990602`），导入后对应表的 `AUTO_INCREMENT` 会顺延至 `990xxx` 起步，属预期行为。
 > - `003` 与 `004` 仅限本地/课程开发环境，禁止用于生产或公网可达环境。
 
@@ -30,7 +31,7 @@
 
 ---
 
-## 二、E-R 关系图（12 张核心表）
+## 二、E-R 关系图（12 张业务表；第 13 张为 `005` 的缓存版本表 `cms_portal_cache_revision`）
 
 ```mermaid
 erDiagram
@@ -53,7 +54,7 @@ erDiagram
 
 ---
 
-## 三、12 张核心表与关键索引说明
+## 三、12 张业务表与关键索引说明
 
 | 归属 | 表名 | 主键 / 唯一约束 | 关键索引（均已内置于 `001_init.sql`） |
 | --- | --- | --- | --- |
@@ -74,7 +75,7 @@ erDiagram
 
 ## 四、设计约定与边界说明
 
-1. **字符集与时区**：全库统一 `utf8mb4` / `utf8mb4_0900_ai_ci`；业务时间字段统一 `DATETIME(3)`（本地 `Asia/Shanghai` 时间，不带时区偏移）。
+1. **字符集与时区**：全库统一 `utf8mb4` / `utf8mb4_0900_ai_ci`；业务时间字段统一 `DATETIME(3)`（本地 `Asia/Shanghai` 时间，不带时区偏移）。应用通过连接池强制会话时区（需目标实例已导入 `mysql.time_zone_name`）；修复时区前以 UTC 写入的历史数据不会自动迁移，如需统一请一次性 `UPDATE` 或重建开发库。
 2. **数据一致性与删除安全**：
    - `cms_article` 采用逻辑删除（`is_deleted`）+ 乐观锁（`version`）；
    - `cms_category` 删除前受 `fk_article_category` 保护，存在子分类或任意文章引用（含逻辑删除文章）均返回 `409`；

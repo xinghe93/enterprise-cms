@@ -1,10 +1,12 @@
 package com.xinghe.cms.permission.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.xinghe.cms.common.contract.CurrentUser;
 import com.xinghe.cms.common.exception.BusinessException;
 import com.xinghe.cms.common.response.ResultCode;
 import com.xinghe.cms.log.annotation.AuditLog;
 import com.xinghe.cms.permission.entity.SysRole;
+import com.xinghe.cms.permission.mapper.OperatorRowLockMapper;
 import com.xinghe.cms.permission.mapper.SysRoleMapper;
 import com.xinghe.cms.permission.request.RoleCreateRequest;
 import com.xinghe.cms.permission.request.RoleStatusRequest;
@@ -12,6 +14,7 @@ import com.xinghe.cms.permission.request.RoleUpdateRequest;
 import com.xinghe.cms.permission.response.RoleView;
 import com.xinghe.cms.permission.service.RoleAdminService;
 import com.xinghe.cms.permission.support.ContractWhitespace;
+import com.xinghe.cms.security.CurrentUserProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,20 +43,19 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>并发列隔离（评审 P1）：两个写入口各自构造只含自己负责列的最小更新实体，
  * 不复用 {@code selectById} 读出的实体整行回写，避免并发场景下把读到的旧值
- * 写回互相覆盖（改名"复活"已停用角色、启停覆盖并发改名）。启停进一步用
- * 条件更新 {@code WHERE status<>?}（评审 P2）：并发同目标启停请求中后到者
- * 条件不匹配、影响行数为 0，跳过重复写入仍按幂等返回 200。</p>
+ * 写回互相覆盖（改名"复活"已停用角色、启停覆盖并发改名）。启停通过
+ * {@code selectByIdForUpdate} 排他锁定目标角色行：并发同目标启停请求串行化，
+ * 后到者直接读到已更新的状态并幂等返回 200。</p>
  *
  * <p>审计（评审 P1/P2）：{@link com.xinghe.cms.log.aspect.AuditLogAspect} 要求
  * {@code @AuditLog} 标在事务边界之内（标在 Controller 上时事务尚未开启，success
  * 日志会在业务提交后才写、写入失败也只记错误不回滚业务）。创建与修改必然产生
  * 状态变更，注解直接标注在 {@code create}/{@code update} 方法上：切面在事务内
  * 进入，success 日志经 {@code beforeCommit} 与业务一起提交，写入失败则业务事务
- * 整体回滚；失败审计由切面在回滚后用独立事务补记 FAILURE。启停存在两条无状态
- * 变更的幂等路径（重复同状态、并发条件更新未命中，均按契约 200 且不写库），
- * 为避免"审计写入失败拖垮本应 200 的幂等请求"，注解标在
- * {@link RoleWriteAuditMarker#roleStatusChanged} 上、仅在条件更新命中（状态确实
- * 变更）后调用。操作编码取 OpenAPI {@code x-audit-operation}。</p>
+ * 整体回滚；失败审计由切面在回滚后用独立事务补记 FAILURE。启停在行锁下判断同状态
+ * 时直接幂等返回 200（不写库、不审计），仅状态确实需要变更时将 {@code UPDATE}
+ * 传入 {@link RoleWriteAuditMarker#roleStatusChanged(Runnable)} 在受审计代理内执行，
+ * 保证写库异常时事务回滚并补记 FAILURE。操作编码取 OpenAPI {@code x-audit-operation}。</p>
  */
 @Service
 public class RoleAdminServiceImpl implements RoleAdminService {
@@ -64,14 +66,22 @@ public class RoleAdminServiceImpl implements RoleAdminService {
     /** 角色名称上限（OpenAPI RoleCreate.roleName.maxLength，按 Unicode 码点计）。 */
     private static final int MAX_ROLE_NAME_LENGTH = 100;
 
-    private final SysRoleMapper sysRoleMapper;
+    /** 系统内置管理员角色编码：禁止停用，避免整个后台失去管理入口。 */
+    private static final String ADMIN_ROLE_CODE = "ADMIN";
 
-    /** 启停审计锚点（评审 P2）：仅在状态实际变更时经代理调用以记录审计。 */
+    private final SysRoleMapper sysRoleMapper;
+    private final OperatorRowLockMapper operatorRowLockMapper;
+    private final CurrentUserProvider currentUserProvider;
+
+    /** 启停审计代理：仅在状态确实需要变更时将 UPDATE 包裹在受审计代理内执行。 */
     private final RoleWriteAuditMarker roleWriteAuditMarker;
 
-    public RoleAdminServiceImpl(SysRoleMapper sysRoleMapper, RoleWriteAuditMarker roleWriteAuditMarker) {
+    public RoleAdminServiceImpl(SysRoleMapper sysRoleMapper, RoleWriteAuditMarker roleWriteAuditMarker,
+            OperatorRowLockMapper operatorRowLockMapper, CurrentUserProvider currentUserProvider) {
         this.sysRoleMapper = sysRoleMapper;
         this.roleWriteAuditMarker = roleWriteAuditMarker;
+        this.operatorRowLockMapper = operatorRowLockMapper;
+        this.currentUserProvider = currentUserProvider;
     }
 
     @Override
@@ -105,6 +115,7 @@ public class RoleAdminServiceImpl implements RoleAdminService {
         role.setRoleCode(roleCode);
         role.setRoleName(roleName);
         role.setStatus(1);
+        lockOperatorFirst();
         try {
             sysRoleMapper.insert(role);
         } catch (DuplicateKeyException e) {
@@ -147,6 +158,7 @@ public class RoleAdminServiceImpl implements RoleAdminService {
         SysRole change = new SysRole();
         change.setId(role.getId());
         change.setRoleName(roleName);
+        lockOperatorFirst();
         sysRoleMapper.updateById(change);
 
         // updatedAt 由数据库 ON UPDATE 维护，重新查询取回真实时间
@@ -166,40 +178,48 @@ public class RoleAdminServiceImpl implements RoleAdminService {
             throw new BusinessException(ResultCode.BAD_REQUEST, "状态取值仅支持 0（停用）或 1（启用）");
         }
 
-        SysRole role = sysRoleMapper.selectById(id);
+        // 先共享锁定操作人用户行，再排他锁定目标角色行，维持全库“用户 → 角色”统一锁序。
+        lockOperatorFirst();
+
+        SysRole role = sysRoleMapper.selectByIdForUpdate(id);
         if (role == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "角色不存在");
         }
+        if (status == 0 && ADMIN_ROLE_CODE.equals(role.getRoleCode())) {
+            throw new BusinessException(ResultCode.CONFLICT, "系统内置管理员角色不可停用");
+        }
 
-        // 契约：重复设置同一状态返回 200，幂等不重复写库。
-        // 评审 P2：本路径无状态变更，直接返回，不进入审计标记方法（见下方审计说明）
+        // 契约：重复设置同一状态返回 200，幂等不写库、不产生审计记录。
+        // 行锁下读到的 status 为最新值，并发同目标启停请求串行化后后到者直接命中本分支返回。
         if (status.equals(role.getStatus())) {
             return;
         }
 
-        // 只改 status（契约明文：不删除 user-role / role-permission 历史关联）。
-        // 评审 P1：实体只含 status，SET 子句仅本入口负责的列，不回写并发读到的
-        // 旧 roleCode/roleName。
-        // 评审 P2：条件更新 UPDATE ... WHERE id=? AND status<>? —— 并发的同目标
-        // 启停请求（两个都先读到 status=1，第一个已提交 status=0）中，后到者不再
-        // 执行无条件重复写入：WHERE 条件不匹配影响行数为 0，按幂等返回 200
-        // （契约"重复同状态 200"）；角色不存在仍由前面的 selectById 判 404。
-        // 本迭代无删除角色入口，select 与 update 之间行消失的窗口不存在。
-        SysRole change = new SysRole();
-        change.setStatus(status);
-        int updated = sysRoleMapper.update(change,
-                new UpdateWrapper<SysRole>().eq("id", role.getId()).ne("status", status));
+        // 实际状态更新包进受审计代理：切面在写库前注册事务同步器，UPDATE 抛错时事务回滚并补记
+        // role.status / FAILURE，成功时随业务事务提交写 SUCCESS 且准确统计写库耗时。
+        roleWriteAuditMarker.roleStatusChanged(() -> {
+            SysRole change = new SysRole();
+            change.setStatus(status);
+            int updated = sysRoleMapper.update(change,
+                    new UpdateWrapper<SysRole>().eq("id", role.getId()));
+            if (updated == 0) {
+                throw new BusinessException(ResultCode.INTERNAL_SERVER_ERROR, "角色状态更新未生效");
+            }
+        });
+    }
 
-        // 评审 P2：影响 0 行 = 并发请求已把状态改到目标值，同样无状态变更，
-        // 按幂等返回 200 且不产生审计记录
-        if (updated == 0) {
-            return;
+    private void lockOperatorFirst() {
+        CurrentUser operator;
+        try {
+            operator = currentUserProvider.requireCurrentUser();
+        } catch (BusinessException exception) {
+            if (exception.getResultCode() == ResultCode.UNAUTHORIZED) {
+                return;
+            }
+            throw exception;
         }
-
-        // 仅状态实际变更时进入审计锚点（评审 P2）：切面经代理在事务内注册同步器，
-        // beforeCommit 随本事务写 role.status / SUCCESS；审计写入失败则事务回滚
-        // （此时状态确实变了，回滚 + 报错符合"业务生效但审计缺失"的禁止约束）。
-        // 两条无状态变更路径在上面已提前返回，不会产生任何审计记录。
-        roleWriteAuditMarker.roleStatusChanged();
+        if (operator != null && operator.userId() != null) {
+            operatorRowLockMapper.selectOperatorForShare(operator.userId());
+        }
     }
 }

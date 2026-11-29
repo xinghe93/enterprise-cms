@@ -5,22 +5,27 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.xinghe.cms.common.contract.CurrentUser;
 import com.xinghe.cms.common.exception.BusinessException;
 import com.xinghe.cms.common.response.ResultCode;
 import com.xinghe.cms.permission.entity.SysRole;
+import com.xinghe.cms.permission.mapper.OperatorRowLockMapper;
 import com.xinghe.cms.permission.mapper.SysRoleMapper;
 import com.xinghe.cms.permission.request.RoleCreateRequest;
 import com.xinghe.cms.permission.request.RoleStatusRequest;
 import com.xinghe.cms.permission.request.RoleUpdateRequest;
 import com.xinghe.cms.permission.response.RoleView;
+import com.xinghe.cms.security.CurrentUserProvider;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -42,8 +47,26 @@ class RoleAdminServiceImplTests {
     @Mock
     private RoleWriteAuditMarker roleWriteAuditMarker;
 
+    @Mock
+    private CurrentUserProvider currentUserProvider;
+
+    @Mock
+    private OperatorRowLockMapper operatorRowLockMapper;
+
     @InjectMocks
     private RoleAdminServiceImpl service;
+
+    @Test
+    void updateSharesOperatorLockBeforeWritingRole() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(9L, "admin", null));
+        when(sysRoleMapper.selectById(77L)).thenReturn(savedRole(77L, "EDITOR", "编辑"));
+
+        service.update(77L, new RoleUpdateRequest("新名称"));
+
+        InOrder order = inOrder(operatorRowLockMapper, sysRoleMapper);
+        order.verify(operatorRowLockMapper).selectOperatorForShare(9L);
+        order.verify(sysRoleMapper).updateById(any(SysRole.class));
+    }
 
     private static SysRole savedRole(long id, String code, String name) {
         SysRole entity = new SysRole();
@@ -404,13 +427,17 @@ class RoleAdminServiceImplTests {
 
     // ---------- 启停角色（PUT /{id}/status） ----------
 
-    /** 启停成功：条件更新只写 status，编码与名称不动，不删除关联。 */
+    /** 启停成功：先共享锁操作人，再排他锁角色行，状态更新在审计代理内执行且只写 status。 */
     @Test
     void setStatusChangesOnlyStatus() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(9L, "admin", null));
         SysRole existing = savedRole(37L, "EDITOR", "编辑");
-        when(sysRoleMapper.selectById(37L)).thenReturn(existing);
-        // mock 默认 update 返回 0（幂等分支），必须 stub 为命中 1 行以走实际变更路径
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(existing);
         when(sysRoleMapper.update(any(SysRole.class), any(Wrapper.class))).thenReturn(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(roleWriteAuditMarker).roleStatusChanged(any(Runnable.class));
 
         service.setStatus(37L, new RoleStatusRequest(0));
 
@@ -418,51 +445,52 @@ class RoleAdminServiceImplTests {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Wrapper<SysRole>> wrapperCaptor =
                 ArgumentCaptor.forClass((Class<Wrapper<SysRole>>) (Class<?>) Wrapper.class);
-        verify(sysRoleMapper).update(captor.capture(), wrapperCaptor.capture());
-        // 评审 P1：最小更新实体——SET 子句仅 status，不回写并发读到的旧编码/名称
+        InOrder order = inOrder(operatorRowLockMapper, sysRoleMapper, roleWriteAuditMarker);
+        order.verify(operatorRowLockMapper).selectOperatorForShare(9L);
+        order.verify(sysRoleMapper).selectByIdForUpdate(37L);
+        order.verify(roleWriteAuditMarker).roleStatusChanged(any(Runnable.class));
+        order.verify(sysRoleMapper).update(captor.capture(), wrapperCaptor.capture());
         assertThat(captor.getValue().getId()).isNull();
         assertThat(captor.getValue().getStatus()).isEqualTo(0);
         assertThat(captor.getValue().getRoleCode()).isNull();
         assertThat(captor.getValue().getRoleName()).isNull();
-        // 评审 P2：条件更新带 status<>?，并发同目标启停请求跳过重复写入
-        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
-        assertThat(sqlSegment).contains("id =").contains("status <>");
-        // 评审 P2：状态实际变更才进入审计锚点
-        verify(roleWriteAuditMarker).roleStatusChanged();
+        assertThat(wrapperCaptor.getValue().getSqlSegment()).contains("id =");
     }
 
     /** 契约：重复设置同一状态幂等返回 200，不重复写库、不记录审计（无状态变更）。 */
     @Test
     void settingSameStatusIsIdempotentAndSkipsWrite() {
-        when(sysRoleMapper.selectById(37L)).thenReturn(savedRole(37L, "EDITOR", "编辑"));
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(savedRole(37L, "EDITOR", "编辑"));
 
         service.setStatus(37L, new RoleStatusRequest(1));
 
         verify(sysRoleMapper, never()).updateById(any(SysRole.class));
         verify(sysRoleMapper, never()).update(any(SysRole.class), any(Wrapper.class));
-        // 评审 P2：无状态变更路径不进入审计——审计失败不应拖垮本应 200 的幂等请求
-        verify(roleWriteAuditMarker, never()).roleStatusChanged();
+        verify(roleWriteAuditMarker, never()).roleStatusChanged(any(Runnable.class));
     }
 
-    /**
-     * 评审 P2：并发同目标启停——另一请求已把状态改到目标值，条件更新
-     * {@code WHERE status<>?} 影响 0 行，服务按幂等返回 200，且不进入审计
-     * （与同状态路径一致：无状态变更即无审计）。
-     */
+    /** 行锁下更新命中 0 行（异常兜底）抛出 500，不静默当作幂等成功。 */
     @Test
-    void setStatusConditionalUpdateWithZeroAffectedRowsStillReturns200() {
-        when(sysRoleMapper.selectById(37L)).thenReturn(savedRole(37L, "EDITOR", "编辑"));
+    void setStatusUpdateWithZeroAffectedRowsThrows500() {
+        when(sysRoleMapper.selectByIdForUpdate(37L)).thenReturn(savedRole(37L, "EDITOR", "编辑"));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(roleWriteAuditMarker).roleStatusChanged(any(Runnable.class));
 
-        service.setStatus(37L, new RoleStatusRequest(0));
+        assertThatThrownBy(() -> service.setStatus(37L, new RoleStatusRequest(0)))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getResultCode())
+                .isEqualTo(ResultCode.INTERNAL_SERVER_ERROR);
 
+        verify(roleWriteAuditMarker).roleStatusChanged(any(Runnable.class));
         verify(sysRoleMapper).update(any(SysRole.class), any(Wrapper.class));
-        verify(roleWriteAuditMarker, never()).roleStatusChanged();
     }
 
     /** 启停：角色不存在 404。 */
     @Test
     void setStatusNonexistentRoleReturns404() {
-        when(sysRoleMapper.selectById(999L)).thenReturn(null);
+        when(sysRoleMapper.selectByIdForUpdate(999L)).thenReturn(null);
 
         assertThatThrownBy(() -> service.setStatus(999L, new RoleStatusRequest(0)))
                 .isInstanceOf(BusinessException.class)
@@ -471,10 +499,10 @@ class RoleAdminServiceImplTests {
 
         verify(sysRoleMapper, never()).updateById(any(SysRole.class));
         verify(sysRoleMapper, never()).update(any(SysRole.class), any(Wrapper.class));
-        verify(roleWriteAuditMarker, never()).roleStatusChanged();
+        verify(roleWriteAuditMarker, never()).roleStatusChanged(any(Runnable.class));
     }
 
-    /** 启停：status 非 0/1（如 2）返回 400，不进入查询。 */
+    /** 启停：status 非 0/1（如 2）返回 400，不进入查询与加锁。 */
     @Test
     void setStatusBeyondEnumReturns400() {
         assertThatThrownBy(() -> service.setStatus(37L, new RoleStatusRequest(2)))
@@ -482,6 +510,24 @@ class RoleAdminServiceImplTests {
                 .extracting(e -> ((BusinessException) e).getResultCode())
                 .isEqualTo(ResultCode.BAD_REQUEST);
 
-        verify(sysRoleMapper, never()).selectById(any(Long.class));
+        verify(operatorRowLockMapper, never()).selectOperatorForShare(any());
+        verify(sysRoleMapper, never()).selectByIdForUpdate(any(Long.class));
+    }
+
+    /** 启停：系统内置 ADMIN 角色禁止停用（409），防止后台失去全部管理入口。 */
+    @Test
+    void setStatusDisablingBuiltinAdminRoleReturns409() {
+        when(sysRoleMapper.selectByIdForUpdate(1L)).thenReturn(savedRole(1L, "ADMIN", "系统管理员"));
+
+        assertThatThrownBy(() -> service.setStatus(1L, new RoleStatusRequest(0)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException ex = (BusinessException) e;
+                    assertThat(ex.getResultCode()).isEqualTo(ResultCode.CONFLICT);
+                    assertThat(ex.getMessage()).isEqualTo("系统内置管理员角色不可停用");
+                });
+
+        verify(sysRoleMapper, never()).update(any(SysRole.class), any(Wrapper.class));
+        verify(roleWriteAuditMarker, never()).roleStatusChanged(any(Runnable.class));
     }
 }

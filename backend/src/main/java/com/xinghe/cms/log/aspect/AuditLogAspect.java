@@ -1,6 +1,7 @@
 package com.xinghe.cms.log.aspect;
 
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import com.xinghe.cms.common.exception.BusinessException;
 import com.xinghe.cms.log.annotation.AuditLog;
@@ -34,8 +35,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  *   <li>调用方存在事务时只注册一个事务同步器：方法正常返回时，在
  *       {@code beforeCommit} 用业务事务写入 SUCCESS，跟随业务一起提交或回滚——
  *       若这条写入失败，业务事务同样回滚，绝不出现"业务生效但审计缺失"；
- *       失败结果（事务回滚或方法抛过异常）在 {@code afterCompletion} 用独立新事务
- *       记 FAILURE，不随业务回滚丢失；</li>
+ *       失败结果（事务回滚或方法抛过异常）在 {@code afterCompletion} 登记，
+ *       等 JDBC 连接归还后用独立事务记 FAILURE；</li>
  *   <li>调用方没有事务时，方法返回后直接写 SUCCESS、抛出后直接写 FAILURE。</li>
  * </ul>
  *
@@ -55,6 +56,13 @@ public class AuditLogAspect {
     private static final String SUCCESS = "SUCCESS";
     private static final String FAILURE = "FAILURE";
     private static final String UNKNOWN = "";
+
+    private static final int MAX_OPERATION_LENGTH = 100;
+    private static final int MAX_REQUEST_URI_LENGTH = 255;
+    private static final int MAX_HTTP_METHOD_LENGTH = 16;
+
+    /** 剥离路径段中的矩阵参数（如 ;jsessionid=... 或 ;pad=...），避免超长路径触发列宽截断异常。 */
+    private static final Pattern MATRIX_PARAM_SEGMENT = Pattern.compile(";[^/]*");
 
     private final AuditLogWriter auditLogWriter;
 
@@ -100,7 +108,7 @@ public class AuditLogAspect {
      *
      * <ul>
      *   <li>{@code beforeCommit}：方法正常返回时用业务事务写入 SUCCESS（参与提交/回滚）；</li>
-     *   <li>{@code afterCompletion}：事务未提交或方法抛过异常时，用独立新事务补记 FAILURE。</li>
+     *   <li>{@code afterCompletion}：事务未提交或方法抛过异常时，登记归还连接后要写的 FAILURE。</li>
      * </ul>
      */
     private void registerCompletion(OperationLog entry, boolean[] thrown) {
@@ -119,9 +127,12 @@ public class AuditLogAspect {
             public void afterCompletion(int status) {
                 boolean committed = status == TransactionSynchronization.STATUS_COMMITTED;
                 if (!committed || thrown[0]) {
-                    // 业务回滚或方法抛过异常：成功日志已撤销（或未写），用独立事务补记 FAILURE。
+                    // beforeCommit 可能已执行 insert 并由 MyBatis 回填自增 id；回滚或提交失败后
+                    // 补写 FAILURE 前清空 id，避免带旧主键重试引发主键冲突或破坏自增单调性。
+                    entry.setId(null);
+                    // Spring 此时尚未归还 JDBC 连接，不能在回调里再借一条连接。
                     entry.setResult(FAILURE);
-                    safeWriteInNewTransaction(entry);
+                    AuditJdbcTransactionManager.afterConnectionReleased(() -> safeWriteInNewTransaction(entry));
                 }
             }
         });
@@ -131,10 +142,34 @@ public class AuditLogAspect {
         HttpServletRequest request = currentRequest();
         OperationLog entry = new OperationLog();
         entry.setUserId(resolveUserId());
-        entry.setOperation(operation);
-        entry.setRequestUri(request == null ? UNKNOWN : request.getRequestURI());
-        entry.setHttpMethod(request == null ? UNKNOWN : request.getMethod());
+        entry.setOperation(truncateCodePoints(operation, MAX_OPERATION_LENGTH));
+        entry.setRequestUri(request == null ? UNKNOWN : normalizeRequestUri(request));
+        entry.setHttpMethod(request == null
+                ? UNKNOWN
+                : truncateCodePoints(request.getMethod(), MAX_HTTP_METHOD_LENGTH));
         return entry;
+    }
+
+    private String normalizeRequestUri(HttpServletRequest request) {
+        String rawUri = request.getRequestURI();
+        if (rawUri == null || rawUri.isEmpty()) {
+            return UNKNOWN;
+        }
+        String sanitized = rawUri.indexOf(';') >= 0
+                ? MATRIX_PARAM_SEGMENT.matcher(rawUri).replaceAll("")
+                : rawUri;
+        return truncateCodePoints(sanitized, MAX_REQUEST_URI_LENGTH);
+    }
+
+    private String truncateCodePoints(String value, int maxCodePoints) {
+        if (value == null || value.isEmpty()) {
+            return UNKNOWN;
+        }
+        if (value.length() <= maxCodePoints
+                || value.codePointCount(0, value.length()) <= maxCodePoints) {
+            return value;
+        }
+        return value.substring(0, value.offsetByCodePoints(0, maxCodePoints));
     }
 
     private void safeWrite(OperationLog entry) {
@@ -148,8 +183,9 @@ public class AuditLogAspect {
     private void safeWriteInNewTransaction(OperationLog entry) {
         try {
             auditLogWriter.writeInNewTransaction(entry);
-        } catch (Exception exception) {
-            log.error("事务完成后写入操作审计日志失败：operation={}", entry.getOperation(), exception);
+        } catch (Throwable failure) {
+            // Keep Spring's afterCompletion failure isolation after moving the write past connection cleanup.
+            log.error("事务完成后写入操作审计日志失败：operation={}", entry.getOperation(), failure);
         }
     }
 

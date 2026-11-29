@@ -1,9 +1,6 @@
 <script setup>
 import { ElAlert, ElButton, ElEmpty, ElSkeleton } from 'element-plus'
 import { useSessionStore } from '../../stores/session.js'
-import 'element-plus/es/components/alert/style/css.mjs'
-import 'element-plus/es/components/empty/style/css.mjs'
-import 'element-plus/es/components/skeleton/style/css.mjs'
 
 defineProps({
   allowed: Boolean,
@@ -36,8 +33,9 @@ const session = useSessionStore()
 
 <style scoped>
 .state-panel {
-  border: 1px solid var(--line); background: var(--surface);
-  border-radius: var(--radius-lg); padding: 28px 24px; box-shadow: var(--shadow-xs);
+  border: 1px solid rgba(255, 255, 255, 0.85); background: var(--surface);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border-radius: var(--radius-lg); padding: 28px 24px; box-shadow: var(--shadow-sm), var(--glass-highlight);
 }
 .failure { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .failure .el-alert { flex: 1 1 250px; overflow-wrap: anywhere; }

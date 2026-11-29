@@ -198,7 +198,7 @@ pm.test("时间毫秒精度", () => {
 
 ## 7. 本次执行记录（2026-11-09 第三轮，C7）
 
-- 环境：Docker 容器 `mysql8`（MySQL 8.4，已含 `database/002_seed_permission_baseline.sql` 权限基线）+ 后端 jar（JDK 25，`TZ=Asia/Shanghai`，`SPRING_DATASOURCE_PASSWORD` 环境变量注入），监听 8080。
+- 环境：Docker 容器 `mysql8`（MySQL 8.4，已含 `database/002_seed_permission_baseline.sql` 权限基线）+ 后端 jar（JDK 25，`SPRING_DATASOURCE_PASSWORD` 环境变量注入；TZ 可选，业务时区由连接池统一），监听 8080。
 - 自动化脚本 `课程设计/项目指导/scripts/run_e2e.ps1` 导入第 0.3 节种子后按 L-01～L-25 顺序执行，**25/25 PASS**；前两轮 18 条全部保留通过，新增 7 条（L-19～L-25）覆盖详情拒绝列表参数、operation 限长、Z 时间、十六进制 userId/详情 ID、毫秒时间、组合筛选。
 - 第三轮代码修正：审计结果改为"方法正常返回 + 事务提交"双条件（`AuditLogAspect` 用 `boolean[] thrown` 记录异常，异常后外层提交也记 FAILURE）；`OperationLogQuery` 增加 operation `@Size(max=100)`、时间改 `@DateTimeFormat(pattern="yyyy-MM-dd'T'HH:mm:ss[.SSS]")`；`OperationLogController` 白名单按接口区分（列表 7 个 / 详情 0 个），`userId`/`current`/`size` 只接受十进制，详情 ID 改为 1–18 位十进制字符串解析。
 - 首跑 23/25 的两个失败均为验证脚本自身问题：种子中文字符集乱码（`docker exec mysql` 缺 `--default-character-set=utf8mb4`，显示为 `æ—¥å¿—æ¼”ç¤ºç”¨æˆ·`）与 L-25 期望值写错（应为 1）；修复脚本后 25/25。

@@ -9,10 +9,6 @@ import ContentState from './ContentState.vue'
 import ContentTagSelect from './ContentTagSelect.vue'
 import { articlePayload, articleStatuses, categoryOptions, isContentId, isEditableArticle } from './contentModel.js'
 import { useContentQuery } from './useContentQuery.js'
-import 'element-plus/es/components/form/style/css.mjs'
-import 'element-plus/es/components/form-item/style/css.mjs'
-import 'element-plus/es/components/input/style/css.mjs'
-import 'element-plus/es/components/message-box/style/css.mjs'
 import './content.css'
 
 const route = useRoute()
@@ -75,6 +71,11 @@ async function save() {
 
   if (countCodePoints(form.title) > 255 || countCodePoints(form.summary) > 1000) {
     formError.value = '标题最多 255 个字符，摘要最多 1000 个字符'
+    return
+  }
+
+  if (countCodePoints(form.content) > 100000) {
+    formError.value = '文章正文最多 100000 个字符'
     return
   }
 
@@ -155,7 +156,7 @@ async function reloadArticle() {
           <ElInput v-model="form.summary" aria-label="摘要" type="textarea" :rows="3" :maxlength="1000" :count-graphemes="countCodePoints" show-word-limit :disabled="saving" />
         </ElFormItem>
         <ElFormItem label="正文" required>
-          <ElInput v-model="form.content" aria-label="正文" type="textarea" :rows="13" :disabled="saving" />
+          <ElInput v-model="form.content" aria-label="正文" type="textarea" :rows="13" :maxlength="100000" :count-graphemes="countCodePoints" show-word-limit :disabled="saving" />
         </ElFormItem>
         <ElAlert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
         <div v-if="conflict" class="conflict-notice">
@@ -180,7 +181,11 @@ async function reloadArticle() {
 .read-only-tags p { flex-basis: 100%; }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .editor-actions .el-button { margin: 0; }
-.conflict-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #f5efe3; padding: 10px 13px; border-radius: 5px; }
+.conflict-notice {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--el-color-warning-light-9); border: 1px solid var(--el-color-warning-light-8);
+  padding: 10px 14px; border-radius: var(--radius-sm);
+}
 @media (max-width: 600px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

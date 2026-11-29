@@ -7,22 +7,27 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.xinghe.cms.common.contract.CurrentUser;
 import com.xinghe.cms.common.contract.RoleRef;
 import com.xinghe.cms.common.exception.BusinessException;
 import com.xinghe.cms.common.response.ResultCode;
 import com.xinghe.cms.permission.service.RoleDirectoryService;
+import com.xinghe.cms.security.CurrentUserProvider;
 import com.xinghe.cms.security.PasswordHasher;
 import com.xinghe.cms.user.dto.UserCreateRequest;
 import com.xinghe.cms.user.dto.UserListQuery;
 import com.xinghe.cms.user.dto.UserRolesUpdateRequest;
 import com.xinghe.cms.user.dto.UserUpdateRequest;
+import com.xinghe.cms.user.mapper.DepartmentAdminMapper;
 import com.xinghe.cms.user.mapper.UserAdminMapper;
+import com.xinghe.cms.user.mapper.row.DepartmentRow;
 import com.xinghe.cms.user.mapper.row.UserProfileRow;
 import com.xinghe.cms.user.mapper.row.UserRoleRow;
 import com.xinghe.cms.user.mapper.row.UserStatusSnapshot;
@@ -34,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -61,9 +67,13 @@ class UserAdminServiceTests {
     @Mock
     private UserAdminMapper mapper;
     @Mock
+    private DepartmentAdminMapper departmentMapper;
+    @Mock
     private PasswordHasher passwordHasher;
     @Mock
     private RoleDirectoryService roleDirectory;
+    @Mock
+    private CurrentUserProvider currentUserProvider;
 
     private UserAdminService service;
 
@@ -71,8 +81,11 @@ class UserAdminServiceTests {
     void setUp() {
         lenient().when(transactionManager.getTransaction(any(TransactionDefinition.class)))
                 .thenReturn(new SimpleTransactionStatus());
+        UserWriteLocks userWriteLocks = new UserWriteLocks(mapper, currentUserProvider);
+        DepartmentAdminService departments = new DepartmentAdminService(
+                transactionManager, departmentMapper, new DepartmentAuditedActions(), userWriteLocks);
         service = new UserAdminService(transactionManager, mapper, passwordHasher, roleDirectory,
-                new UserAuditedActions());
+                new UserAuditedActions(), userWriteLocks, departments);
     }
 
     private UserProfileRow profile(Long departmentId) {
@@ -80,25 +93,41 @@ class UserAdminServiceTests {
                 departmentId == null ? null : "研发部门", 1, TIME, TIME);
     }
 
+    private DepartmentRow department(long id, Long parentId, int status) {
+        return new DepartmentRow(id, parentId, "DEPT" + id, "部门" + id, 0, status, TIME, TIME);
+    }
+
     @Test
     void createUserHashesPasswordAndReadsBackDatabaseTimestamps() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(2L, "admin", null));
         when(passwordHasher.hash("12345678")).thenReturn("pbkdf2$hash");
-        when(mapper.insertUser("editor_demo", "pbkdf2$hash", "演示编辑", null)).thenReturn(1);
-        when(mapper.findProfileByUsername("editor_demo")).thenReturn(profile(null));
+        when(departmentMapper.findAncestorIds(3L)).thenReturn(List.of(3L, 1L));
+        when(departmentMapper.findByIdsForShare(List.of(3L, 1L))).thenReturn(List.of(
+                department(1L, null, 1), department(3L, 1L, 1)));
+        when(mapper.insertUser("editor_demo", "pbkdf2$hash", "演示编辑", 3L)).thenReturn(1);
+        when(mapper.findProfileByUsername("editor_demo")).thenReturn(profile(3L));
 
         UserVO result = service.createUser(
-                new UserCreateRequest("editor_demo", "12345678", "演示编辑", null));
+                new UserCreateRequest("editor_demo", "12345678", "演示编辑", 3L));
 
         assertEquals("7", result.id());
         assertEquals(List.of(), result.roles());
         assertEquals("2026-11-02T16:00:00.000", result.createdAt());
-        verify(transactionManager).commit(any());
+        InOrder order = inOrder(passwordHasher, mapper, departmentMapper, transactionManager);
+        order.verify(passwordHasher).hash("12345678");
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(mapper).findUserForShare(2L);
+        order.verify(departmentMapper).findByIdsForShare(List.of(3L, 1L));
+        order.verify(mapper).insertUser("editor_demo", "pbkdf2$hash", "演示编辑", 3L);
+        order.verify(transactionManager).commit(any());
         verify(mapper, never()).insertUserRoles(eq(USER_ID), anyList());
     }
 
     @Test
     void createUserChecksWholeDepartmentChain() {
-        when(mapper.findDepartmentChainStatuses(3L)).thenReturn(List.of(1, 0, 1));
+        when(departmentMapper.findAncestorIds(3L)).thenReturn(List.of(3L, 2L, 1L));
+        when(departmentMapper.findByIdsForShare(List.of(3L, 2L, 1L))).thenReturn(List.of(
+                department(1L, null, 1), department(2L, 1L, 0), department(3L, 2L, 1)));
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.createUser(new UserCreateRequest("u", "12345678", "姓名", 3L)));
@@ -110,12 +139,13 @@ class UserAdminServiceTests {
 
     @Test
     void createUserMissingDepartmentReturns404() {
-        when(mapper.findDepartmentChainStatuses(9L)).thenReturn(List.of());
+        when(departmentMapper.findAncestorIds(9L)).thenReturn(List.of());
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.createUser(new UserCreateRequest("u", "12345678", "姓名", 9L)));
 
         assertEquals(ResultCode.NOT_FOUND, exception.getResultCode());
+        verify(departmentMapper, never()).findByIdsForShare(anyList());
         verify(mapper, never()).insertUser(any(), any(), any(), any());
     }
 
@@ -144,14 +174,16 @@ class UserAdminServiceTests {
         assertEquals("新姓名", result.realName());
         assertEquals("3", result.departmentId());
         // 原引用不变：不检查祖先链，允许保留已停用部门。
-        verify(mapper, never()).findDepartmentChainStatuses(any());
+        verifyNoInteractions(departmentMapper);
         verify(mapper).updateProfile(USER_ID, "新姓名", 3L);
     }
 
     @Test
     void updateUserNewDepartmentRequiresEnabledAncestors() {
         when(mapper.findProfileForUpdate(USER_ID)).thenReturn(profile(1L));
-        when(mapper.findDepartmentChainStatuses(2L)).thenReturn(List.of(1, 0));
+        when(departmentMapper.findAncestorIds(2L)).thenReturn(List.of(2L, 3L));
+        when(departmentMapper.findByIdsForShare(List.of(2L, 3L))).thenReturn(List.of(
+                department(2L, 3L, 1), department(3L, null, 0)));
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.updateUser(USER_ID, new UserUpdateRequest("新姓名", 2L)));
@@ -160,11 +192,27 @@ class UserAdminServiceTests {
         verify(mapper, never()).updateProfile(any(), any(), any());
     }
 
-    /** PR #39 审查 P2：换部门时目标被并发删除，外键冲突必须按契约转 409 而非 500。 */
+    @Test
+    void updateUserRejectsDepartmentMovedOutsideCandidateChain() {
+        when(mapper.findProfileForUpdate(USER_ID)).thenReturn(profile(null));
+        when(departmentMapper.findAncestorIds(2L)).thenReturn(List.of(2L, 3L));
+        when(departmentMapper.findByIdsForShare(List.of(2L, 3L))).thenReturn(List.of(
+                department(2L, 4L, 1), department(3L, null, 1)));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateUser(USER_ID, new UserUpdateRequest("新姓名", 2L)));
+
+        assertEquals(ResultCode.CONFLICT, exception.getResultCode());
+        verify(mapper, never()).updateProfile(any(), any(), any());
+        verify(transactionManager).rollback(any());
+    }
+
+    /** 数据库外键冲突仍按契约转 409。 */
     @Test
     void updateUserForeignKeyConflictMapsTo409() {
         when(mapper.findProfileForUpdate(USER_ID)).thenReturn(profile(1L));
-        when(mapper.findDepartmentChainStatuses(2L)).thenReturn(List.of(1));
+        when(departmentMapper.findAncestorIds(2L)).thenReturn(List.of(2L));
+        when(departmentMapper.findByIdsForShare(List.of(2L))).thenReturn(List.of(department(2L, null, 1)));
         doThrow(new DataIntegrityViolationException("fk_user_department"))
                 .when(mapper).updateProfile(USER_ID, "新姓名", 2L);
 
@@ -188,21 +236,40 @@ class UserAdminServiceTests {
 
     @Test
     void replaceRolesValidatesThenReplacesInOneTransaction() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(2L, "admin", null));
         when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
         when(roleDirectory.lockAssignableRoles(List.of(2L, 3L))).thenReturn(List.of(
                 new RoleRef(2L, "EDITOR", "内容编辑"), new RoleRef(3L, "REVIEWER", "审核员")));
-        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L));
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L, 2L));
 
         service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(3L, 2L)));
 
-        verify(roleDirectory).lockAssignableRoles(List.of(2L, 3L));
-        verify(mapper).deleteUserRoles(USER_ID);
-        verify(mapper).insertUserRoles(USER_ID, List.of(2L, 3L));
-        verify(transactionManager).commit(any());
+        InOrder order = inOrder(mapper, roleDirectory, transactionManager);
+        order.verify(mapper).findUserForShare(2L);
+        order.verify(mapper).findStatusForUpdate(USER_ID);
+        order.verify(roleDirectory).lockAssignableRoles(List.of(2L, 3L));
+        order.verify(mapper).deleteUserRole(USER_ID, 1L);
+        order.verify(mapper).insertUserRoles(USER_ID, List.of(3L));
+        verify(mapper, never()).deleteUserRole(USER_ID, 2L);
+        order.verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void replaceRolesForNewUserInsertsWithoutRangeDelete() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
+        when(roleDirectory.lockAssignableRoles(List.of(2L)))
+                .thenReturn(List.of(new RoleRef(2L, "EDITOR", "内容编辑")));
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of());
+
+        service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L)));
+
+        verify(mapper, never()).deleteUserRole(any(), any());
+        verify(mapper).insertUserRoles(USER_ID, List.of(2L));
     }
 
     @Test
     void replaceRolesSameSetStillValidatesButDoesNotRewrite() {
+        when(currentUserProvider.requireCurrentUser()).thenReturn(new CurrentUser(USER_ID, "admin", null));
         when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
         when(roleDirectory.lockAssignableRoles(List.of(2L)))
                 .thenReturn(List.of(new RoleRef(2L, "EDITOR", "内容编辑")));
@@ -211,7 +278,8 @@ class UserAdminServiceTests {
         service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L)));
 
         verify(roleDirectory).lockAssignableRoles(List.of(2L));
-        verify(mapper, never()).deleteUserRoles(any());
+        verify(mapper, never()).findUserForShare(any());
+        verify(mapper, never()).deleteUserRole(any(), any());
         verify(mapper, never()).insertUserRoles(any(), anyList());
     }
 
@@ -225,7 +293,7 @@ class UserAdminServiceTests {
                 () -> service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L))));
 
         assertEquals(ResultCode.CONFLICT, exception.getResultCode());
-        verify(mapper, never()).deleteUserRoles(any());
+        verify(mapper, never()).deleteUserRole(any(), any());
         verify(transactionManager).rollback(any());
     }
 
@@ -241,9 +309,61 @@ class UserAdminServiceTests {
     }
 
     @Test
+    void replaceRolesRemovingLastActiveAdminReturns409BeforeLockingTargetRoles() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(mapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(mapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(0L);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L))));
+
+        assertEquals(ResultCode.CONFLICT, exception.getResultCode());
+        assertEquals("系统至少保留一名启用的管理员", exception.getMessage());
+        InOrder order = inOrder(mapper);
+        order.verify(mapper).findStatusForUpdate(USER_ID);
+        order.verify(mapper).findUserRoleIdByCode(USER_ID, "ADMIN");
+        order.verify(mapper).lockRoleByCodeForUpdate("ADMIN");
+        order.verify(mapper).countOtherActiveUsersWithRoleCode("ADMIN", USER_ID);
+        verifyNoInteractions(roleDirectory);
+        verify(mapper, never()).deleteUserRole(any(), any());
+        verify(transactionManager).rollback(any());
+    }
+
+    @Test
+    void replaceRolesRemovingAdminSucceedsWhenAnotherActiveAdminExists() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(ACTIVE);
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(mapper.lockRoleByCodeForUpdate("ADMIN")).thenReturn(1L);
+        when(mapper.countOtherActiveUsersWithRoleCode("ADMIN", USER_ID)).thenReturn(1L);
+        when(roleDirectory.lockAssignableRoles(List.of(2L)))
+                .thenReturn(List.of(new RoleRef(2L, "EDITOR", "内容编辑")));
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L));
+
+        service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of(2L)));
+
+        verify(mapper).deleteUserRole(USER_ID, 1L);
+        verify(mapper).insertUserRoles(USER_ID, List.of(2L));
+        verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void replaceRolesRemovingAdminFromDisabledUserDoesNotRequireOtherActiveAdmin() {
+        when(mapper.findStatusForUpdate(USER_ID)).thenReturn(new UserStatusSnapshot(0, 1L));
+        when(mapper.findUserRoleIdByCode(USER_ID, "ADMIN")).thenReturn(1L);
+        when(roleDirectory.lockAssignableRoles(List.of())).thenReturn(List.of());
+        when(mapper.findRoleIdsByUserId(USER_ID)).thenReturn(List.of(1L));
+
+        service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of()));
+
+        verify(mapper, never()).lockRoleByCodeForUpdate(any());
+        verify(mapper).deleteUserRole(USER_ID, 1L);
+    }
+
+    @Test
     void listUsersEscapesWildcardsAndFiltersWholeSubtree() {
         when(mapper.findDescendantDepartmentIds(2L)).thenReturn(List.of(2L, 5L));
-        when(mapper.countUsers("%a!%b!_c%", List.of(2L, 5L), null)).thenReturn(1L);
+        when(mapper.countUsers("%a!%b!_c%", List.of(2L, 5L), null)).thenReturn(11L);
         when(mapper.findUsersPage("%a!%b!_c%", List.of(2L, 5L), null, 10L, 10L))
                 .thenReturn(List.of(profile(2L)));
         when(mapper.findRolesByUserIds(List.of(USER_ID))).thenReturn(List.of(
@@ -254,7 +374,21 @@ class UserAdminServiceTests {
         assertEquals(1, page.records().size());
         assertEquals("3", page.records().get(0).roles().get(0).id());
         assertEquals(0, page.records().get(0).roles().get(0).status());
-        assertEquals(1L, page.total());
+        assertEquals(11L, page.total());
+    }
+
+    @Test
+    void listUsersOutOfBoundsPageShortCircuitsDataQueryAndKeepsRealTotal() {
+        when(mapper.countUsers(null, null, null)).thenReturn(5L);
+
+        UserPageVO page = service.listUsers(new UserListQuery(1_000_001L, 10L, null, null, null));
+
+        assertEquals(List.of(), page.records());
+        assertEquals(5L, page.total());
+        assertEquals(1_000_001L, page.current());
+        assertEquals(10L, page.size());
+        verify(mapper, never()).findUsersPage(any(), any(), any(), anyLong(), anyLong());
+        verify(mapper, never()).findRolesByUserIds(anyList());
     }
 
     @Test
@@ -290,7 +424,7 @@ class UserAdminServiceTests {
 
         service.replaceRoles(USER_ID, new UserRolesUpdateRequest(List.of()));
 
-        verify(mapper).deleteUserRoles(USER_ID);
+        verify(mapper).deleteUserRole(USER_ID, 2L);
         verify(mapper, never()).insertUserRoles(any(), anyList());
         verify(transactionManager).commit(any());
     }

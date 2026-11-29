@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#153f3b"/><path d="M11 11h18v5H16v3h11v4H16v3h13v5H11z" fill="#e7edbb"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs>
+    <linearGradient id="cmsBrand" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="11" fill="url(#cmsBrand)"/>
+  <path d="M12 11h16v4.5H17v3h9.5v4H17v3h11.5V30H12z" fill="#ffffff"/>
+</svg>

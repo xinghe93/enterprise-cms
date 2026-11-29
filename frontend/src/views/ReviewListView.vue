@@ -5,17 +5,19 @@
 // 只有权限加载成功后才显示审核入口，按 article:review-list / article:approve /
 // article:reject / review:list 严格门控；加载失败时隐藏操作并提供重试，不按身份猜测。
 // 正文：标题与审核对话框提供到 /admin/articles/:id 的正文入口（C 的文章详情页，article:read）。
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElInput, ElLoading, ElMessage,
-  ElPagination, ElTable, ElTableColumn, ElTag,
+  ElPagination, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag,
 } from 'element-plus'
 import {
-  approveArticle, buildPendingQuery, buildReviewQuery, fetchMyPermissions, getArticleDetail,
+  approveArticle, buildPendingQuery, buildReviewQuery, canChangePublication, fetchMyPermissions, getArticleDetail,
   formatLocalDateTime, formatReviewTime, isValidArticleId, listPendingReviews,
   listReviewHistory, rejectArticle, validatePendingFilters,
 } from '../api/review.js'
 import { useSessionStore } from '../stores/session.js'
+import { countCodePoints } from '../utils/text.js'
+import PublishPanel from './review/PublishPanel.vue'
 
 const session = useSessionStore()
 // idle / loading / loaded / unavailable：区分"权限加载中"与"已加载但为空"。
@@ -27,6 +29,38 @@ const canListReviews = computed(() => permissionsKnown.value && session.hasPermi
 const canApprove = computed(() => permissionsKnown.value && session.hasPermission('article:approve'))
 const canReject = computed(() => permissionsKnown.value && session.hasPermission('article:reject'))
 const canReadHistory = computed(() => permissionsKnown.value && session.hasPermission('review:list'))
+const showReview = computed(() =>
+  canListReviews.value || canApprove.value || canReject.value || canReadHistory.value)
+const showPublish = computed(() => permissionsKnown.value && [false, true].some((batch) =>
+  canChangePublication('publish', 'APPROVED', batch, session.hasPermission)
+  || canChangePublication('offline', 'PUBLISHED', batch, session.hasPermission)))
+const activeTab = ref('review')
+watch([showReview, showPublish], ([review, publish]) => {
+  if (activeTab.value === 'review' && !review && publish) activeTab.value = 'publish'
+  if (activeTab.value === 'publish' && !publish && review) activeTab.value = 'review'
+}, { immediate: true })
+
+// 外部（侧栏同页点击菜单或侧栏重试）触发 session.refreshPermissions() 完成后，
+// 同步本页权限态；仅在状态恢复或 article:review-list 权限发生变化时重查/清空待审队列。
+watch(() => session.permissionStatus, (status) => {
+  if (!initialized || loadingPermissionsLocally || status !== 'loaded') return
+  const wasReady = permissionStatus.value === 'loaded'
+  permissionStatus.value = 'loaded'
+  const nextCanList = canListReviews.value
+  if (!wasReady || nextCanList !== syncedCanListReviews) {
+    syncedCanListReviews = nextCanList
+    if (nextCanList) {
+      void fetchPending()
+    } else {
+      pendingRequestSeq += 1
+      pendingAbortController?.abort()
+      rows.value = []
+      total.value = 0
+      loadError.value = ''
+      loading.value = false
+    }
+  }
+})
 // 正文入口按 article:read 控制：自定义角色可能只有待审列表权限，没有 article:read。
 const canReadArticle = computed(() => permissionsKnown.value && session.hasPermission('article:read'))
 const vLoading = ElLoading.directive
@@ -36,6 +70,9 @@ const vLoading = ElLoading.directive
 let permissionRequestSeq = 0
 let permissionAbortController = null
 let disposed = false
+let initialized = false
+let loadingPermissionsLocally = false
+let syncedCanListReviews = false
 
 async function loadPermissions() {
   // 每次进入页面都向后端取一次有效权限：管理员可能已增删该账号的权限，
@@ -46,15 +83,19 @@ async function loadPermissions() {
   permissionAbortController = new AbortController()
   permissionStatus.value = 'loading'
   try {
+    loadingPermissionsLocally = true
     const codes = await fetchMyPermissions({ signal: permissionAbortController.signal })
     if (disposed || requestSeq !== permissionRequestSeq || tokenAtStart !== session.accessToken) return
     session.setPermissions(Array.isArray(codes) ? codes : [])
     permissionStatus.value = 'loaded'
+    syncedCanListReviews = canListReviews.value
   } catch {
     // 请求被取消（页面卸载/被新请求替代）不算加载失败，直接忽略。
     if (disposed || requestSeq !== permissionRequestSeq || tokenAtStart !== session.accessToken) return
     if (permissionAbortController?.signal.aborted) return
     permissionStatus.value = 'unavailable'
+  } finally {
+    loadingPermissionsLocally = false
   }
 }
 
@@ -71,7 +112,7 @@ onUnmounted(() => {
 // 权限加载失败后重试：成功后立即按已通过校验的筛选条件刷新待审核列表。
 async function retryPermissions() {
   await loadPermissions()
-  if (permissionsKnown.value) void fetchPending()
+  if (canListReviews.value) void fetchPending()
 }
 
 const STATUS_LABELS = {
@@ -175,6 +216,12 @@ async function fetchPending() {
     total.value = Number.isFinite(Number(page?.total)) ? Number(page.total) : 0
     current.value = Number(page?.current) > 0 ? Number(page.current) : current.value
     size.value = Number(page?.size) > 0 ? Number(page.size) : size.value
+    const lastPage = Math.max(1, Math.ceil(total.value / size.value))
+    if (current.value > lastPage) {
+      current.value = lastPage
+      void fetchPending()
+      return
+    }
     lastLoadedAt.value = formatLocalDateTime(new Date())
   } catch {
     if (requestSeq !== pendingRequestSeq) return
@@ -303,6 +350,7 @@ function closeDecision() {
 }
 
 async function submitDecision() {
+  if (decisionDialog.submitting) return
   const row = decisionDialog.row
   if (!row) return
   const comment = decisionDialog.comment.trim()
@@ -310,7 +358,7 @@ async function submitDecision() {
     ElMessage.warning({ message: '驳回意见不能为空', grouping: true })
     return
   }
-  if (comment.length > 1000) {
+  if (countCodePoints(comment) > 1000) {
     ElMessage.warning({ message: '审核意见不能超过 1000 字', grouping: true })
     return
   }
@@ -392,8 +440,15 @@ function handleHistoryCurrentChange(nextPage) {
 }
 
 onMounted(async () => {
-  await loadPermissions()
-  void fetchPending()
+  if (session.permissionStatus === 'loaded') {
+    permissionStatus.value = 'loaded'
+  } else {
+    await loadPermissions()
+  }
+  if (disposed) return
+  syncedCanListReviews = canListReviews.value
+  initialized = true
+  if (canListReviews.value) void fetchPending()
 })
 </script>
 
@@ -402,96 +457,107 @@ onMounted(async () => {
     <header class="cms-page-header">
       <div class="page-heading">
         <p class="eyebrow">REVIEW &amp; PUBLISH</p>
-        <h1>审核工作台</h1>
-        <p>待审核队列：审核通过或驳回员工提交的内容，并查看每一次审核历史。</p>
+        <h1>审核与发布</h1>
       </div>
     </header>
 
-    <section class="cms-filter-bar" aria-label="待审核筛选">
-      <div class="cms-filter-fields">
-        <label class="cms-filter-field">
-          <span>标题关键词</span>
-          <ElInput v-model="filters.keyword" clearable maxlength="255" placeholder="输入文章标题关键词" @keyup.enter="handleSearch" />
-        </label>
-        <label class="cms-filter-field">
-          <span>分类 ID</span>
-          <ElInput v-model="filters.categoryId" clearable maxlength="64" placeholder="分类 ID（提交时校验）" @keyup.enter="handleSearch" />
-        </label>
-        <label class="cms-filter-field">
-          <span>作者 ID</span>
-          <ElInput v-model="filters.authorId" clearable maxlength="64" placeholder="作者 ID（提交时校验）" @keyup.enter="handleSearch" />
-        </label>
-      </div>
-      <div class="cms-filter-actions">
-        <ElButton type="primary" :loading="loading" @click="handleSearch">查询</ElButton>
-        <ElButton :disabled="loading" @click="handleReset">重置</ElButton>
-      </div>
-    </section>
-
-    <section v-if="canReadHistory" class="review-history-bar" aria-label="按文章 ID 核对审核历史">
-      <span class="history-bar-label">按文章 ID 核对历史记录</span>
-      <ElInput v-model="historyForm.articleId" class="history-id-input" clearable maxlength="64" placeholder="输入文章 ID（提交时校验）" @keyup.enter="openHistoryById" />
-      <ElButton @click="openHistoryById">查看审核历史</ElButton>
-    </section>
-
-    <ElAlert v-if="permissionStatus === 'loading'" type="info" :closable="false" show-icon
-      title="正在加载当前账号权限…" />
+    <ElAlert v-if="permissionStatus === 'idle' || permissionStatus === 'loading'"
+      type="info" :closable="false" show-icon title="正在加载当前账号权限…" />
     <ElAlert v-else-if="permissionStatus === 'unavailable'" type="warning" :closable="false" show-icon
-      title="权限列表加载失败，审核入口已隐藏；请重试加载权限。">
+      title="权限列表加载失败，请重试。">
       <ElButton size="small" @click="retryPermissions">重试加载权限</ElButton>
     </ElAlert>
-    <ElAlert v-if="permissionsKnown && !canListReviews" type="warning" :closable="false" show-icon
-      title="当前账号缺少 article:review-list 权限，无法查看待审核队列。" />
-    <ElAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon>
-      <ElButton size="small" @click="fetchPending">重新加载</ElButton>
-    </ElAlert>
+    <ElAlert v-else-if="!showReview && !showPublish" type="warning" :closable="false" show-icon
+      title="当前账号没有审核或发布权限。" />
 
-    <section v-loading="loading" class="cms-surface-card" aria-label="待审核队列">
-      <div class="cms-card-meta">
-        <span>共 {{ total }} 篇待审核文章</span>
-        <span v-if="lastLoadedAt">最近查询：{{ lastLoadedAt }}</span>
-      </div>
-      <ElTable :data="rows" stripe empty-text="暂无待审核内容">
-        <ElTableColumn label="文章 ID" width="120">
-          <template #default="{ row }"><span class="cms-mono">{{ row.id }}</span></template>
-        </ElTableColumn>
-        <ElTableColumn label="标题" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <RouterLink v-if="canReadArticle" class="cms-inline-link" :to="{ name: 'article-detail', params: { id: row.id } }">{{ row.title }}</RouterLink>
-            <span v-else>{{ row.title }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="categoryName" label="分类" width="140" show-overflow-tooltip />
-        <ElTableColumn prop="authorName" label="作者" width="120" />
-        <ElTableColumn label="状态" width="110">
-          <template #default="{ row }">
-            <ElTag :type="statusTagType(row.status)" effect="plain" size="small">{{ statusLabel(row.status) }}</ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="version" label="版本" width="80" />
-        <ElTableColumn label="更新时间" width="170">
-          <template #default="{ row }"><span class="cms-mono">{{ formatLocalDateTime(row.updatedAt) }}</span></template>
-        </ElTableColumn>
-        <ElTableColumn label="操作" width="210" fixed="right">
-          <template #default="{ row }">
-            <div class="cms-row-actions">
-              <ElButton v-if="canApprove" link type="success" @click="openDecision(row, 'approve')">通过</ElButton>
-              <ElButton v-if="canReject" link type="danger" @click="openDecision(row, 'reject')">驳回</ElButton>
-              <ElButton v-if="canReadHistory" link type="primary" @click="openHistory(row)">历史</ElButton>
+    <ElTabs v-if="showReview || showPublish" v-model="activeTab">
+      <ElTabPane v-if="showReview" label="待审核" name="review">
+        <div class="cms-page">
+          <section class="cms-filter-bar" aria-label="待审核筛选">
+            <div class="cms-filter-fields">
+              <label class="cms-filter-field">
+                <span>标题关键词</span>
+                <ElInput v-model="filters.keyword" clearable maxlength="255" placeholder="输入文章标题关键词" @keyup.enter="handleSearch" />
+              </label>
+              <label class="cms-filter-field">
+                <span>分类 ID</span>
+                <ElInput v-model="filters.categoryId" clearable maxlength="64" placeholder="分类 ID（提交时校验）" @keyup.enter="handleSearch" />
+              </label>
+              <label class="cms-filter-field">
+                <span>作者 ID</span>
+                <ElInput v-model="filters.authorId" clearable maxlength="64" placeholder="作者 ID（提交时校验）" @keyup.enter="handleSearch" />
+              </label>
             </div>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-      <div class="cms-pagination">
-        <ElPagination
-          background
-          :current-page="current" :page-size="size" :page-sizes="[10, 20, 50]" :total="total"
-          :disabled="loading"
-          layout="total, sizes, prev, pager, next, jumper"
-          @size-change="handleSizeChange" @current-change="handleCurrentChange"
-        />
-      </div>
-    </section>
+            <div class="cms-filter-actions">
+              <ElButton type="primary" :loading="loading" :disabled="!canListReviews" @click="handleSearch">查询</ElButton>
+              <ElButton :disabled="loading || !canListReviews" @click="handleReset">重置</ElButton>
+            </div>
+          </section>
+
+          <section v-if="canReadHistory" class="review-history-bar" aria-label="按文章 ID 核对审核历史">
+            <span class="history-bar-label">按文章 ID 核对历史记录</span>
+            <ElInput v-model="historyForm.articleId" class="history-id-input" clearable maxlength="64" placeholder="输入文章 ID（提交时校验）" @keyup.enter="openHistoryById" />
+            <ElButton @click="openHistoryById">查看审核历史</ElButton>
+          </section>
+
+          <ElAlert v-if="permissionsKnown && !canListReviews" type="warning" :closable="false" show-icon
+            title="当前账号缺少 article:review-list 权限，无法查看待审核队列。" />
+          <ElAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon>
+            <ElButton size="small" @click="fetchPending">重新加载</ElButton>
+          </ElAlert>
+
+          <section v-loading="loading" class="cms-surface-card" aria-label="待审核队列">
+            <div class="cms-card-meta">
+              <span>共 {{ total }} 篇待审核文章</span>
+              <span v-if="lastLoadedAt">最近查询：{{ lastLoadedAt }}</span>
+            </div>
+            <ElTable :data="rows" stripe empty-text="暂无待审核内容">
+              <ElTableColumn label="文章 ID" width="120">
+                <template #default="{ row }"><span class="cms-mono">{{ row.id }}</span></template>
+              </ElTableColumn>
+              <ElTableColumn label="标题" min-width="200" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <RouterLink v-if="canReadArticle" class="cms-inline-link" :to="{ name: 'article-detail', params: { id: row.id }, query: { from: 'reviews' } }">{{ row.title }}</RouterLink>
+                  <span v-else>{{ row.title }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn prop="categoryName" label="分类" width="140" show-overflow-tooltip />
+              <ElTableColumn prop="authorName" label="作者" width="120" />
+              <ElTableColumn label="状态" width="110">
+                <template #default="{ row }">
+                  <ElTag :type="statusTagType(row.status)" effect="plain" size="small">{{ statusLabel(row.status) }}</ElTag>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn prop="version" label="版本" width="80" />
+              <ElTableColumn label="更新时间" width="170">
+                <template #default="{ row }"><span class="cms-mono">{{ formatLocalDateTime(row.updatedAt) }}</span></template>
+              </ElTableColumn>
+              <ElTableColumn label="操作" width="210" fixed="right">
+                <template #default="{ row }">
+                  <div class="cms-row-actions">
+                    <ElButton v-if="canApprove" link type="success" @click="openDecision(row, 'approve')">通过</ElButton>
+                    <ElButton v-if="canReject" link type="danger" @click="openDecision(row, 'reject')">驳回</ElButton>
+                    <ElButton v-if="canReadHistory" link type="primary" @click="openHistory(row)">历史</ElButton>
+                  </div>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+            <div class="cms-pagination">
+              <ElPagination
+                background
+                :current-page="current" :page-size="size" :page-sizes="[10, 20, 50]" :total="total"
+                :disabled="loading"
+                layout="total, sizes, prev, pager, next, jumper"
+                @size-change="handleSizeChange" @current-change="handleCurrentChange"
+              />
+            </div>
+          </section>
+        </div>
+      </ElTabPane>
+      <ElTabPane v-if="showPublish" label="发布与下架" name="publish" lazy>
+        <PublishPanel :active="activeTab === 'publish'" />
+      </ElTabPane>
+    </ElTabs>
 
     <ElDialog
       :key="decisionDialog.instanceKey"
@@ -521,7 +587,8 @@ onMounted(async () => {
         </template>
       </div>
       <ElInput
-        v-model="decisionDialog.comment" type="textarea" :rows="4" maxlength="1000" show-word-limit
+        v-model="decisionDialog.comment" type="textarea" :rows="4" :maxlength="1000"
+        :count-graphemes="countCodePoints" show-word-limit
         :placeholder="decisionDialog.mode === 'reject' ? '驳回意见（必填）' : '审核意见（可选）'"
       />
       <template #footer>
@@ -568,8 +635,9 @@ onMounted(async () => {
 <style scoped>
 .review-history-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
-  padding: 12px 20px; border: 1px solid var(--line); border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  padding: 12px 20px; border: 1px solid rgba(255, 255, 255, 0.85); border-radius: var(--radius-md);
+  background: var(--surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-xs), var(--glass-highlight);
 }
 .history-bar-label { font-size: 12.5px; font-weight: 500; color: var(--ink-secondary); }
 .history-id-input { width: 220px; }
