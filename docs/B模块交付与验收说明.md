@@ -94,8 +94,8 @@
 
 | 入口 | 命令 | 前置条件 | 最近结果 |
 | --- | --- | --- | --- |
-| 前端全量 | `cd frontend && node --test tests/*.test.js` | Node 22+ | **126 / 126 通过**（2026-11-24 在 `feature/B/menu-permission` 分支复跑，含菜单/路由权限映射 10 项；`npm run build` 同期通过） |
-| 后端全量 | `cd backend && $env:JAVA_HOME="D:\Java\jdk25"; & .\mvnw.cmd clean verify` | JDK 25、Docker MySQL/Redis、`SPRING_DATASOURCE_PASSWORD` | **754 / 754 通过，BUILD SUCCESS**（2026-11-23 在 `docs/permission-delivery` 分支本机复跑，日志留存于本机 `%TEMP%\ecms-verify-doc.log`；较功能 PR 时的 751 多出的 3 项来自 dev 上其他模块同期合入。**该校验不由文档 PR 自动执行，验收时请在本机重新跑一次**） |
+| 前端全量 | `cd frontend && node --test tests/*.test.js` | Node 22.12+ 或 24+ | **135 / 135 通过**（2026-11-29 在 `dev 6d2fed4` 复跑，含菜单/路由权限映射；`npm run build` 通过） |
+| 后端全量 | `cd backend && $env:JAVA_HOME="D:\Java\jdk25"; & .\mvnw.cmd clean verify -DargLine="-javaagent:$env:USERPROFILE\.m2\repository\org\mockito\mockito-core\5.23.0\mockito-core-5.23.0.jar -Dnet.bytebuddy.experimental=true"` | JDK 25、Docker MySQL/Redis、`SPRING_DATASOURCE_PASSWORD` | **840 / 840 通过，BUILD SUCCESS**（2026-11-29 在 `dev 6d2fed4` 复跑；必须带 javaagent 参数，否则本机 Mockito 测试初始化失败。**该校验不由文档 PR 自动执行，验收时请在本机重新跑一次**） |
 | 角色权限定位测试 | `& .\mvnw.cmd "-Dtest=RolePermissionServiceImplTests,RoleControllerHttpTests,RolePermissionAuditTransactionTests" test` | 同上 | 85 项通过（56 + 22 + 7） |
 
 > Windows 上 `JAVA_HOME` 必须在 PowerShell 内用 `$env:JAVA_HOME = "D:\Java\jdk25"` 设置；bash 里 `JAVA_HOME=D:\Java\jdk25 ./mvnw.cmd` 会报未定义正确。

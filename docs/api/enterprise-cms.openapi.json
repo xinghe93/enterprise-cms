@@ -762,7 +762,7 @@
             }
           }
         },
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 1
       }
     },
@@ -820,7 +820,7 @@
           }
         },
         "x-audit-operation": "auth.logout",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 1
       }
     },
@@ -894,7 +894,7 @@
             "$ref": "#/components/responses/Error500"
           }
         },
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 1
       }
     },
@@ -954,7 +954,7 @@
             "$ref": "#/components/responses/Error500"
           }
         },
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 1
       }
     },
@@ -1090,7 +1090,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -1175,7 +1175,7 @@
           }
         },
         "x-audit-operation": "user.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1260,7 +1260,7 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "put": {
@@ -1361,7 +1361,7 @@
           }
         },
         "x-audit-operation": "user.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1446,7 +1446,7 @@
           }
         },
         "x-audit-operation": "user.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1533,7 +1533,7 @@
           }
         },
         "x-audit-operation": "user.assign-role",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1613,7 +1613,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -1698,7 +1698,7 @@
           }
         },
         "x-audit-operation": "department.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1795,7 +1795,7 @@
           }
         },
         "x-audit-operation": "department.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "delete": {
@@ -1862,7 +1862,7 @@
           }
         ],
         "x-audit-operation": "department.delete",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -1947,7 +1947,7 @@
           }
         },
         "x-audit-operation": "department.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2064,7 +2064,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -2144,7 +2144,7 @@
           }
         },
         "x-audit-operation": "role.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2219,7 +2219,7 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "put": {
@@ -2309,7 +2309,7 @@
           }
         },
         "x-audit-operation": "role.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2394,7 +2394,7 @@
           }
         },
         "x-audit-operation": "role.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2474,7 +2474,7 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "put": {
@@ -2560,7 +2560,7 @@
           }
         },
         "x-audit-operation": "role.assign-permission",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2694,7 +2694,7 @@
             "description": "精确类型筛选；省略时全部类型。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -2780,7 +2780,7 @@
           }
         },
         "x-audit-operation": "permission.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2877,7 +2877,7 @@
           }
         },
         "x-audit-operation": "permission.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -2962,7 +2962,7 @@
           }
         },
         "x-audit-operation": "permission.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3122,7 +3122,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -3224,7 +3224,7 @@
           }
         },
         "x-audit-operation": "article.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3316,7 +3316,7 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "put": {
@@ -3420,7 +3420,7 @@
           }
         },
         "x-audit-operation": "article.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "delete": {
@@ -3496,7 +3496,7 @@
           }
         ],
         "x-audit-operation": "article.delete",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3586,7 +3586,7 @@
           }
         },
         "x-audit-operation": "article.submit",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3665,7 +3665,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -3748,7 +3748,7 @@
           }
         },
         "x-audit-operation": "category.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3844,7 +3844,7 @@
           }
         },
         "x-audit-operation": "category.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "delete": {
@@ -3911,7 +3911,7 @@
           }
         ],
         "x-audit-operation": "category.delete",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -3996,7 +3996,7 @@
           }
         },
         "x-audit-operation": "category.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4112,7 +4112,7 @@
             "description": "精确状态筛选；省略时按接口数据范围返回全部状态。树接口保留必要祖先及真实状态。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "post": {
@@ -4190,7 +4190,7 @@
           }
         },
         "x-audit-operation": "tag.create",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4281,7 +4281,7 @@
           }
         },
         "x-audit-operation": "tag.update",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       },
       "delete": {
@@ -4348,7 +4348,7 @@
           }
         ],
         "x-audit-operation": "tag.delete",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4433,7 +4433,7 @@
           }
         },
         "x-audit-operation": "tag.status",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4575,7 +4575,7 @@
             "description": "精确ID筛选，不能扩大数据权限；合法但不存在时为空分页，格式非法400。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4666,7 +4666,7 @@
           }
         },
         "x-audit-operation": "article.approve",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4757,7 +4757,7 @@
           }
         },
         "x-audit-operation": "article.reject",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4847,7 +4847,7 @@
           }
         },
         "x-audit-operation": "article.publish",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -4937,7 +4937,7 @@
           }
         },
         "x-audit-operation": "article.offline",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5023,7 +5023,7 @@
           }
         },
         "x-audit-operation": "article.publish-batch",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5109,7 +5109,7 @@
           }
         },
         "x-audit-operation": "article.offline-batch",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5200,7 +5200,7 @@
           }
         },
         "x-audit-operation": "article.bind-tag",
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5308,7 +5308,7 @@
             "description": "每页数量，1～100。"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5459,7 +5459,7 @@
             "description": "createdTo"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5537,7 +5537,7 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
+        "x-implementation-status": "implemented",
         "x-implementation-priority": 2
       }
     },
@@ -5679,8 +5679,13 @@
             "description": "精确ID筛选，不能扩大数据权限；合法但不存在时为空分页，格式非法400。"
           }
         ],
-        "x-implementation-status": "not-implemented",
-        "x-implementation-priority": 2
+        "x-implementation-status": "implemented",
+        "x-implementation-priority": 2,
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/portal/articles/{id}": {
@@ -5771,8 +5776,13 @@
             "description": "资源 ID"
           }
         ],
-        "x-implementation-status": "not-implemented",
-        "x-implementation-priority": 2
+        "x-implementation-status": "implemented",
+        "x-implementation-priority": 2,
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/portal/categories": {
@@ -5839,8 +5849,13 @@
             "$ref": "#/components/responses/Error500"
           }
         },
-        "x-implementation-status": "not-implemented",
-        "x-implementation-priority": 2
+        "x-implementation-status": "implemented",
+        "x-implementation-priority": 2,
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/portal/tags": {
@@ -5946,8 +5961,13 @@
             "description": "去首尾空白后按 tagName 做字面包含匹配；空串不筛选；%/_/! 按字面转义，不搜索文章正文。"
           }
         ],
-        "x-implementation-status": "not-implemented",
-        "x-implementation-priority": 2
+        "x-implementation-status": "implemented",
+        "x-implementation-priority": 2,
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     }
   },
