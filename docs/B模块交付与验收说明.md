@@ -102,7 +102,7 @@
 
 ## 6. 手工验收建议（双会话，真实登录态）
 
-前置：`database/001_init.sql` + `database/002_seed_permission_baseline.sql` + `003/004` 已导入；Docker mysql8/redis 运行；后端 jar 启动；admin 账号登录取 `accessToken`。
+前置：`database/001_init.sql` + `005_portal_cache_revision.sql` + `database/006_snapshot_current_data.sql` 已导入；Docker mysql8/redis 运行；后端 jar 启动；admin 账号登录取 `accessToken`。
 
 | # | 场景 | 操作 | 期望 |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@
 
 ## 7. 已知边界与注意
 
-- 种子数据：`002_seed_permission_baseline.sql` 含 4 个角色、默认权限基线；若目标库未导入，管理员账号可能无权限码，需先按脚本导入。
+- 种子数据：4 个角色、53 个权限码与 95 条授权关系已包含在 `006_snapshot_current_data.sql`；若目标库未导入，管理员账号可能无权限码，需先按脚本导入。（注：`002`~`004` 现已改为空脚本，全部基础数据统一由 `006_snapshot_current_data.sql` 提供）
 - 单测为 Mockito 桩、不连真实库，**真实锁行为（间隙锁、锁序、死轮询）仍建议在 MySQL 8.4 上按双会话 SQL 复核**。
 - 前端会话/并发测试为纯函数 + 源码静态断言（node 环境不渲染 Vue），交互层建议按 §6 手工复核。
 - A 模块的 `doReplaceRoles` 仍为「先删后插」，理论上存在同类间隙锁风险；不在 B 的 PR 范围，改动需先提方案确认。

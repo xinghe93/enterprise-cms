@@ -10,17 +10,21 @@
 
 | 序号 | 文件 | 类型 | 幂等性 | 说明 |
 | --- | --- | --- | --- | --- |
-| 1 | `001_init.sql` | 建表 DDL | 可重复（`IF NOT EXISTS`） | 一步建齐 12 张业务表（含 `sys_user.status_version` 与全部高频查询复合索引） |
-| 2 | `002_seed_permission_baseline.sql` | 权限基线种子（B） | 可重复（缺则补） | 初始化 4 个角色、53 个 API 权限项及 95 条默认角色权限关联 |
-| 3 | `003_seed_user_baseline.sql` | 用户组织种子（A） | 可重复（指纹保护） | 初始化 2 个演示部门与 4 个本地测试账号（仅限本地/课程开发环境） |
-| 4 | `004_seed_review_log_demo.sql` | 演示种子（D，可选） | 可重复（固定 ID 守卫） | 初始化课程演示分类 1、标签 2、文章 5、审核历史 2、标签关联 2 |
-| 5 | `005_portal_cache_revision.sql` | 门户缓存迁移（启用缓存时必需） | 可重复（重跑更新缓存版本） | 创建门户文章详情与分类树的缓存版本表 |
+| 1 | `001_init.sql` | 建库建表 DDL | 可重复（`IF NOT EXISTS`） | 创建 `enterprise_cms` 库与 12 张业务表（含 `sys_user.status_version` 与全部高频查询复合索引），**不含任何数据** |
+| 2 | `002_seed_permission_baseline.sql` | 空脚本（仅切库） | 可重复（无操作） | 原权限基线（4 角色、53 权限、95 授权）已并入 `006` |
+| 3 | `003_seed_user_baseline.sql` | 空脚本（仅切库） | 可重复（无操作） | 原用户组织基线（演示部门与 4 账号）已并入 `006` |
+| 4 | `004_seed_review_log_demo.sql` | 空脚本（仅切库） | 可重复（无操作） | 原演示种子（分类/标签/文章/审核）已并入 `006` |
+| 5 | `005_portal_cache_revision.sql` | 缓存版本表 DDL | 可重复（`IF NOT EXISTS`） | 只建 `cms_portal_cache_revision` 表；开启 `CMS_CONTENT_CACHE_ENABLED` 前必须执行 |
+| 6 | `006_snapshot_current_data.sql` | **唯一的数据插入脚本** | **不可重复**（纯净 `INSERT`） | 还原本机演示数据：24 账号、65 文章、47 审核、168 标签关联、222 操作日志等；账号密码哈希均已重置为 `123456` |
 
 > **重要注意事项**：
+> - 数据与结构已彻底分离：`001` 只建表、`002`~`004` 不插数据、`005` 只建缓存版本表、`006` 是唯一执行 `INSERT` 的脚本。
 > - `001_init.sql` 不包含 `DROP DATABASE`，以兼容后端 3 个真实 MySQL 集成测试（`ReviewQueryServiceMysqlIT`、`PendingReviewServiceMysqlIT`、`ArticleTagServiceMysqlIT`）。
-> - `001`～`005` 均统一包含 `USE enterprise_cms;`；如需导入到隔离测试库（如 `enterprise_cms_bench`），请在导入副本中替换所有 `USE` 的目标库名，以及 `001` 的 `CREATE DATABASE` 目标库名。
-> - `004_seed_review_log_demo.sql` 使用固定大主键（`990101`、`990301`–`990305`、`990601`–`990602`），导入后对应表的 `AUTO_INCREMENT` 会顺延至 `990xxx` 起步，属预期行为。
-> - `003` 与 `004` 仅限本地/课程开发环境，禁止用于生产或公网可达环境。
+> - 六个脚本均包含 `USE enterprise_cms;`；如需导入到隔离测试库（如 `enterprise_cms_bench`），请在导入副本中替换所有 `USE` 的目标库名，以及 `001` 的 `CREATE DATABASE` 目标库名。
+> - `006` **不可重复执行**：脚本使用纯净 `INSERT`，重复执行会主键冲突；重新初始化请先清空目标库（或 DROP 后重跑 `001`）。
+> - 只跑 `001`+`005` 时缓存版本表没有版本行，开启缓存会提示“缺少门户缓存版本”；需配合 `006` 使用。
+> - 账号密码：本快照内所有账号（含 20 个演示员工）密码均为 `123456`，仅供课程演示；仓库若公开请先清除演示账号。
+> - `003` 与 `004` 保留空文件是为了让“按编号连续执行”的说明不断档，可安全地一起执行。
 
 ### 重建开发库时切换 Redis 会话库
 

@@ -1,5 +1,10 @@
--- 门户缓存版本。先执行本脚本，再开启 CMS_CONTENT_CACHE_ENABLED。
--- 重跑会更换版本，使重启前或离线导入前的 Redis 键失效。
+-- =====================================================================
+-- 005_portal_cache_revision.sql
+-- 门户缓存版本表（启用 CMS_CONTENT_CACHE_ENABLED 之前必须建好本表）
+--
+-- 说明：本文件只建表，不插入数据；版本行由 006_snapshot_current_data.sql 写入。
+--       重新执行本文件不会重置已有版本（CREATE TABLE IF NOT EXISTS）。
+-- =====================================================================
 USE enterprise_cms;
 
 CREATE TABLE IF NOT EXISTS cms_portal_cache_revision (
@@ -8,7 +13,3 @@ CREATE TABLE IF NOT EXISTS cms_portal_cache_revision (
     tree_revision CHAR(36) CHARACTER SET ascii NOT NULL,
     CONSTRAINT chk_portal_cache_singleton CHECK (id = 1)
 ) ENGINE=InnoDB COMMENT='门户文章和分类缓存版本';
-
-INSERT INTO cms_portal_cache_revision (id, article_revision, tree_revision)
-VALUES (1, UUID(), UUID())
-ON DUPLICATE KEY UPDATE article_revision = UUID(), tree_revision = UUID();

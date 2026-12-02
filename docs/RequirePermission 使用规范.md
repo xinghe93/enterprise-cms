@@ -35,7 +35,7 @@ public ApiResponse<RoleView> detail(@PathVariable String id) { ... }
 3. 该权限码在 `sys_permission` 里是否启用，且在 `sys_role_permission` 中与角色关联？
 4. 注解里的码是否和 OpenAPI 一致（大小写、拼写）？
 
-以上 1–3 可直接查库核对；种子基线见 `database/002_seed_permission_baseline.sql`。
+以上 1–3 可直接查库核对；种子基线已并入 `database/006_snapshot_current_data.sql`（`002` 现为空脚本）。
 
 ## 5. 联调自测
 

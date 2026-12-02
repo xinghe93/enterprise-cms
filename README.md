@@ -21,7 +21,7 @@ enterprise-cms/
 │   ├── src/main/resources/  # application.yaml、mapper XML
 │   └── src/test/java/       # 单元/控制器/集成测试
 ├── frontend/                # Vue 3 前端（工作空间、门户、审核、日志等页面）
-├── database/                # 建表与种子脚本（按编号顺序导入）
+├── database/                # 建表脚本 + 唯一数据快照（按 001→006 导入）
 ├── docs/                    # 接口契约、协作约定与各模块交付说明
 │   └── api/                 # OpenAPI 与接口清单
 └── AGENTS.md                # 团队协作与 AI 使用约定
@@ -44,20 +44,22 @@ docker start mysql8 redis
 
 ### 2. 初始化数据库（顺序不可颠倒）
 
+六个脚本的职责已彻底分离：**001 建库建表、002~004 为空脚本、005 只建缓存版本表、006 是唯一的数据插入脚本。**
+
 ```powershell
-# 建库建表
+# ① 建库建表（12 张业务表）
 docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/001_init.sql
-# 权限基线（53 个权限码、95 条授权关系，可重复导入）
+# ②~④ 历史种子脚本，已改为空脚本（只切库、不插数据），保留是为了执行顺序不断档
 docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/002_seed_permission_baseline.sql
-# 用户基线（admin/editor/reviewer/staff，可重复导入）
 docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/003_seed_user_baseline.sql
-# 课程演示种子（可选，固定大 ID，仅限本地/课程环境）
 docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/004_seed_review_log_demo.sql
-# 门户缓存版本表（启用 CMS_CONTENT_CACHE_ENABLED=true 时必需）
+# ⑤ 门户缓存版本表（只建表；启用 CMS_CONTENT_CACHE_ENABLED=true 时需要）
 docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/005_portal_cache_revision.sql
+# ⑥ 唯一的数据插入脚本（24 账号、65 文章、47 审核、168 标签关联、222 操作日志等）
+docker exec -i -e MYSQL_PWD=<root 密码> mysql8 mysql -uroot --default-character-set=utf8mb4 < database/006_snapshot_current_data.sql
 ```
 
-脚本均含 `USE enterprise_cms;`；`spring.sql.init.mode=never`，应用启动不会自动建表。脚本说明见 [database/README.md](database/README.md)。
+脚本均含 `USE enterprise_cms;`；`spring.sql.init.mode=never`，应用启动不会自动建表。`006` **不可重复执行**，完整说明见 [database/README.md](database/README.md)。
 
 ### 3. 启动后端
 
@@ -78,14 +80,16 @@ npm ci
 npm run dev
 ```
 
-## 默认账号（来自 `003` 种子注释）
+## 默认账号（来自 `006` 数据快照）
 
 | 账号 | 密码 | 角色 |
 | --- | --- | --- |
-| admin | `Admin@2026` | 系统管理员 |
-| editor | `Editor@2026` | 内容编辑 |
-| reviewer | `Review@2026` | 审核员 |
-| staff | `Staff@2026` | 普通员工 |
+| admin | `123456` | 系统管理员 |
+| editor | `123456` | 内容编辑 |
+| reviewer | `123456` | 审核员 |
+| staff | `123456` | 普通员工 |
+
+`006` 中另有 20 个演示员工账号（密码同为 `123456`），其中 1 个为停用状态，用于演示状态校验。
 
 系统不提供公开注册，账号由管理员在「员工管理」中创建。
 
